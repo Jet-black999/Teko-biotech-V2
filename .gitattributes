@@ -1,0 +1,61 @@
+# Classificação de manutenção documentada em docs/INVENTARIO-LEGADO.md.
+# Regras específicas abaixo prevalecem sobre as regras de diretório.
+/.gitattributes teko-status=atual
+/.gitignore teko-status=atual
+/README.md teko-status=misto
+/compose.yaml teko-status=atual
+/pytest.ini teko-status=atual
+/PLANO-DO-PROJETO.md teko-status=misto
+/PLANO-BACKEND.md teko-status=misto
+
+/frontend/** teko-status=atual
+/frontend/README.md teko-status=atual
+/backend/** teko-status=atual
+/backend/TESTE-MANUAL-ENTREGA-*.md teko-status=historico
+/backend/ENTREGA-FINAL-BACKEND.md teko-status=misto
+/backend/README.md teko-status=misto
+
+/bot/** teko-status=atual
+"/bot/finalizar end-to-end ,criar uma imagem d" teko-status=historico
+/bot/railway.json teko-status=apoio
+/bot/assets/** teko-status=apoio
+/bot/assets/bot_avatar_hackathon.png teko-status=historico
+
+/firmware/** teko-status=atual
+/firmware/teste_sensor_solo_gpio34.ino teko-status=apoio
+/web/** teko-status=legado
+/legacy/** teko-status=legado
+/legacy/README.md teko-status=misto
+/extension/** teko-status=legado
+/iniciar_bot.bat teko-status=apoio
+
+/CONTRIBUTING.md teko-status=atual
+/SECURITY.md teko-status=revisar
+/.github/pull_request_template.md teko-status=atual
+/.github/ISSUE_TEMPLATE/** teko-status=apoio
+/.coderabbit.yaml teko-status=revisar
+/.pr_agent.toml teko-status=revisar
+/codeql-placeholder.cpp teko-status=revisar
+/assets/** teko-status=apoio
+/assets/hackathon-poster.jpg teko-status=historico
+/skills/** teko-status=historico
+/skills/teko-rural-accessibility-ux/SKILL.md teko-status=misto
+/docs/INVENTARIO-LEGADO.md teko-status=atual
+/docs/CONFIGURACAO-TELEGRAM.md teko-status=atual
+/docs/CONTRATO-API-V1.md teko-status=atual
+/docs/SIMULACAO-INTEGRADA.md teko-status=atual
+/docs/PLANO-EQUIPE-MVP.md teko-status=misto
+/docs/README.md teko-status=atual
+/docs/DIRECAO-PORTAL-TEKO.md teko-status=misto
+/docs/ORGANIZACAO-REPOSITORIO.md teko-status=historico
+/docs/PLANO-FRONTEND-ADAPTAVEL.md teko-status=misto
+/docs/PLANO-DO-PROJETO.md teko-status=historico
+/docs/ACESSIBILIDADE-UX.md teko-status=misto
+/docs/BIOSSENSOR-LOGICA-E-MERCADO.md teko-status=historico
+/docs/CHAT-ANTIGRAVITY.md teko-status=historico
+/docs/RELATORIO-PROJETO.md teko-status=historico
+/docs/QODO-AUTOMATION.md teko-status=historico
+/docs/antigravity.md teko-status=historico
+/docs/codex.md teko-status=historico
+/docs/evidencias/mobile_360_validado.png teko-status=historico
+/docs/ROTEIRO-DE-DEMONSTRACAO-MVP.md teko-status=atual

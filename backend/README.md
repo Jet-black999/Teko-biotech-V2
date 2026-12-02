@@ -4,7 +4,7 @@ API FastAPI em Python 3.12, com SQLite persistente, configuração por ambiente 
 
 **Comece por [ENTREGA-FINAL-BACKEND.md](ENTREGA-FINAL-BACKEND.md)**: roteiro de aceite, ensaio isolado e contrato do worker do Dev 2. Não houve envio real ao Telegram nesta implementação; o transporte é responsabilidade do processo do bot.
 
-Testes manuais do backend validados pelo usuário em 13/11/2026. A organização posterior do repositório manteve esta pasta e os caminhos de execução. Integração física e envio real pelo bot continuam pendentes.
+Testes manuais do backend validados pelo usuário em 13/11/2026. A organização posterior do repositório manteve esta pasta e os caminhos de execução. A demonstração com as ESP32 e o Telegram está no [roteiro do MVP](../docs/ROTEIRO-DE-DEMONSTRACAO-MVP.md).
 
 ## Preparar
 
