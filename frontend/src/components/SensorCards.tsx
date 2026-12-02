@@ -13,7 +13,7 @@ type SensorCard = {
   profileId: string;
   label: string;
   result: string;
-  detail: string;
+  detail?: string;
 };
 
 export function SensorCards({ items, selected, onSelect }: {
@@ -27,7 +27,7 @@ export function SensorCards({ items, selected, onSelect }: {
       return <button key={item.id} className="sensor-card" aria-pressed={item.id === selected} onClick={() => onSelect(item.id)}>
         <span className="sensor-label"><Icon size={18} aria-hidden="true" />{item.label}</span>
         <strong>{item.result}</strong>
-        <small>{item.detail}</small>
+        {item.detail && <small>{item.detail}</small>}
       </button>;
     })}
   </section>;

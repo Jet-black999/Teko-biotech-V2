@@ -46,6 +46,9 @@ export type Alert = {
   status: 'active' | 'resolved';
   opened_at: string;
   resolved_at: string | null;
+  rule?: { label: string };
+  opening_reading?: unknown;
+  recovery_reading?: unknown;
 };
 
 export type FarmFields = { name: string; crop: string; soil: string; irrigation: string };
@@ -192,7 +195,11 @@ export async function loadUnknownTime(base: string, nodeId: string, channelId: s
   return items(await getJson(base, `/api/v1/readings?${params}`, signal)).map(normalizeReading).filter((r): r is Reading => r !== null);
 }
 
-export async function loadAlerts(base: string, nodeId: string, channelId: string, signal?: AbortSignal): Promise<Alert[]> {
-  const params = new URLSearchParams({ node_id: nodeId, channel_id: channelId, limit: '100' });
-  return items(await getJson(base, `/api/v1/alerts?${params}`, signal)).filter((a): a is Alert => object(a) && string(a.id) && string(a.rule_id) && string(a.opened_at) && (a.status === 'active' || a.status === 'resolved'));
+export async function loadAlerts(base: string, nodeId: string, channelId?: string, signal?: AbortSignal): Promise<Alert[]> {
+  const params = new URLSearchParams({ node_id: nodeId, limit: '100' });
+  if (channelId) params.set('channel_id', channelId);
+  return items(await getJson(base, `/api/v1/alerts?${params}`, signal)).filter(
+    (a): a is Alert => object(a) && string(a.id) && string(a.rule_id) && string(a.channel_id)
+      && date(a.opened_at) !== null && (a.status === 'active' || a.status === 'resolved'),
+  );
 }

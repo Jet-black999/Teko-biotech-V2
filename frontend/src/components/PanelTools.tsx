@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ClipboardList, Settings, X } from 'lucide-react';
+import { ClipboardList, Copy, Settings, X } from 'lucide-react';
 import { apiBase, loadFarmAreas, type FarmArea } from '../data/api';
+import type { Scenario } from '../data/mock';
+import type { PanelMode } from '../domain/panel';
 import { FarmInputs, LiveFarmTriage, emptyFarm, type FarmDraft } from './FarmTriage';
 import { IntegratedSimulator } from './IntegratedSimulator';
 import { ProjectGuide } from './ProjectGuide';
@@ -18,16 +20,33 @@ function initialApi(): string {
   return stored('agrosponge-api-url') || (configured === '/' ? location.origin : configured || defaultUrl);
 }
 type Screen = 'triage' | 'settings' | 'simulation' | 'information' | 'integrated';
-type Tools = { farm: FarmDraft; apiUrl: string; areas: FarmArea[]; areasError: string; areasLoading: boolean; open(screen: Screen, areaId?: string): void };
+const scenarios: Record<Scenario, string> = {
+  ready: 'Leituras disponíveis',
+  empty: 'Sem leituras',
+  error: 'Erro na aquisição',
+  stale: 'Leituras antigas',
+  unknown: 'Horário desconhecido',
+};
+type Tools = {
+  farm: FarmDraft;
+  apiUrl: string;
+  areas: FarmArea[];
+  scenario: Scenario;
+  autoRefresh: boolean;
+  open(screen: Screen, areaId?: string): void;
+};
 const Context = createContext<Tools | null>(null);
 export function usePanelTools() { const value = useContext(Context); if (!value) throw new Error('Painel sem contexto.'); return value; }
 
 export function PanelActions({ areaId }: { areaId?: string }) {
   const { open } = usePanelTools();
-  return <div className="panel-actions"><button className="utility-button" onClick={() => open('triage', areaId)}><ClipboardList size={19} /><span>Minha lavoura</span></button><button className="utility-button" aria-label="Configurações" onClick={() => open('settings', areaId)}><Settings size={20} /></button></div>;
+  return <div className="panel-actions">
+    <button className="utility-button" aria-label="Minha lavoura" onClick={() => open('triage', areaId)}><ClipboardList size={19} aria-hidden="true" /><span>Minha lavoura</span></button>
+    <button className="utility-button" aria-label="Configurações" onClick={() => open('settings', areaId)}><Settings size={20} aria-hidden="true" /></button>
+  </div>;
 }
 
-export function PanelToolsProvider({ mode, onMode, children }: { mode: 'demo' | 'live'; onMode(mode: 'demo' | 'live'): void; children: ReactNode }) {
+export function PanelToolsProvider({ mode, onMode, children }: { mode: PanelMode; onMode(mode: PanelMode): void; children: ReactNode }) {
   const [farm, setFarm] = useState(savedFarm);
   const [draft, setDraft] = useState(farm);
   const [apiUrl, setApiUrl] = useState(initialApi);
@@ -39,6 +58,8 @@ export function PanelToolsProvider({ mode, onMode, children }: { mode: 'demo' | 
   const [areaRefresh, setAreaRefresh] = useState(0);
   const [preferredArea, setPreferredArea] = useState<string>();
   const [farmSaving, setFarmSaving] = useState(false);
+  const [scenario, setScenario] = useState<Scenario>('ready');
+  const [autoRefresh, setAutoRefresh] = useState(true);
   const dialog = useRef<HTMLDialogElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const legacyHash = useRef(false);
@@ -113,12 +134,24 @@ export function PanelToolsProvider({ mode, onMode, children }: { mode: 'demo' | 
       setApiUrl(value); setError(''); setNotice('Endereço da API salvo.');
     } catch (error) { setError(error instanceof Error ? error.message : 'Não foi possível salvar a conexão.'); }
   }
-  return <Context.Provider value={{ farm, apiUrl, open, areas: currentAreas?.areas ?? [], areasError: currentAreas?.error ?? '', areasLoading: mode === 'live' && !currentAreas }}>
+  async function copyLink() {
+    const url = new URL(location.href);
+    url.searchParams.set('mode', mode);
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setNotice('Link copiado.');
+    } catch {
+      setNotice('Copie o endereço na barra do navegador.');
+    }
+  }
+
+  return <Context.Provider value={{ farm, apiUrl, open, scenario, autoRefresh, areas: currentAreas?.areas ?? [] }}>
     {children}
     <dialog className={`utility-dialog ${screen === 'triage' ? 'triage-dialog' : ''}`} ref={dialog} aria-labelledby="utility-title" onCancel={event => { event.preventDefault(); if (!farmSaving) close(); }}>
-      <div className="utility-heading"><button className="utility-back" disabled={farmSaving} onClick={close}><ArrowLeft size={18} /> Voltar ao painel</button><button className="icon-button" disabled={farmSaving} onClick={close} aria-label="Fechar"><X size={19} /></button></div>
-      <p className="eyebrow">TEKÓ · SUA LAVOURA</p>
-      <h1 id="utility-title">{screen === 'triage' ? 'Vamos conhecer sua lavoura.' : screen === 'settings' ? 'Configurações' : screen === 'simulation' ? 'Explorar uma simulação' : screen === 'integrated' ? 'Simulação com backend e Telegram' : 'Sobre a solução'}</h1>
+      <div className="utility-heading">
+        <h1 id="utility-title">{screen === 'triage' ? 'Minha lavoura' : screen === 'settings' ? 'Configurações' : screen === 'simulation' ? 'Explorar uma simulação' : screen === 'integrated' ? 'Simulação com backend e Telegram' : 'Sobre a solução'}</h1>
+        <button className="icon-button" disabled={farmSaving} onClick={close} aria-label="Fechar"><X size={19} aria-hidden="true" /></button>
+      </div>
       {screen === 'triage' && mode === 'live' && <LiveFarmTriage base={apiUrl} areas={currentAreas?.areas ?? []}
         preferredArea={preferredArea} loading={!currentAreas} error={currentAreas?.error ?? ''}
         localDraft={farm} onSaving={setFarmSaving} onSaved={onFarmSaved} onReload={reloadAreas} />}
@@ -126,11 +159,26 @@ export function PanelToolsProvider({ mode, onMode, children }: { mode: 'demo' | 
         <FarmInputs draft={draft} onChange={setDraft} />
         {error && <p className="error" role="alert">{error}</p>}<button className="button primary-button" type="submit">Salvar e voltar ao painel</button>
       </form></>}
-      {screen === 'settings' && <div className="settings-content"><section><h2>Dados apresentados</h2><p className="muted">Escolha entre consultar o backend ou explorar exemplos fictícios.</p><div className="mode-options">{(['live', 'demo'] as const).map(value => <button className="button secondary" key={value} aria-pressed={mode === value} onClick={() => onMode(value)}>{value === 'live' ? 'Dados da API' : 'Demonstração'}</button>)}</div></section>
-        <form className="settings-connection" onSubmit={event => { event.preventDefault(); saveConnection(); }}><h2>Conexão com o monitoramento</h2><label className="field">Endereço da API<input type="url" value={apiDraft} onChange={e => setApiDraft(e.target.value)} placeholder="http://192.168.1.10:8000" required /></label><p className="muted">No celular, use o IP do notebook na mesma rede. A API precisa permitir a origem deste painel.</p>{error && <p className="error" role="alert">{error}</p>}<button className="button secondary" type="submit">Salvar conexão</button></form>
-        <section><h2>Perfil da lavoura</h2><button className="button secondary" onClick={() => open('triage', preferredArea)}>Editar cadastro e triagem</button></section>
-        <section><h2>Demonstração com Telegram</h2><p className="muted">Envie valores fictícios para o backend e acompanhe os mesmos dados no painel e no bot.</p><button className="button secondary" onClick={() => setScreen('integrated')}>Abrir simulação integrada</button></section>
-        <section><h2>Conheça o Tekó</h2><div className="mode-options"><button className="button secondary" onClick={() => { setError(''); setScreen('simulation'); }}>Explorar simulação</button><button className="button secondary" onClick={() => { setError(''); setScreen('information'); }}>Sobre a solução</button></div></section>
+      {screen === 'settings' && <div className="settings-content">
+        <section>
+          <h2>Origem dos dados</h2>
+          <div className="mode-options">{(['live', 'demo'] as const).map(value => <button className="button secondary" key={value} aria-pressed={mode === value} onClick={() => onMode(value)}>{value === 'live' ? 'Dados da API' : 'Demonstração'}</button>)}</div>
+          {mode === 'demo' ? <label className="field settings-scenario">Cenário da demonstração
+            <select value={scenario} onChange={event => setScenario(event.target.value as Scenario)}>
+              {Object.entries(scenarios).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label> : <label className="checkbox"><input type="checkbox" checked={autoRefresh} onChange={event => setAutoRefresh(event.target.checked)} />Atualizar leituras automaticamente</label>}
+        </section>
+        <form className="settings-connection" onSubmit={event => { event.preventDefault(); saveConnection(); }}>
+          <h2>Conexão</h2>
+          <label className="field">Endereço da API<input type="url" value={apiDraft} onChange={event => setApiDraft(event.target.value)} required /></label>
+          {error && <p className="error" role="alert">{error}</p>}
+          <button className="button secondary" type="submit">Salvar conexão</button>
+        </form>
+        <section className="settings-actions">
+          <button className="button secondary" onClick={() => setScreen('integrated')}>Abrir simulação integrada</button>
+          <button className="button secondary" onClick={copyLink}><Copy size={16} aria-hidden="true" />Copiar link da tela</button>
+        </section>
       </div>}
       {screen === 'integrated' && <IntegratedSimulator apiUrl={apiUrl} onView={(node, channel) => {
         const url = new URL(location.href); url.searchParams.set('mode', 'live'); url.searchParams.set('node', node); url.searchParams.set('channel', channel); url.hash = 'overview';
@@ -141,13 +189,4 @@ export function PanelToolsProvider({ mode, onMode, children }: { mode: 'demo' | 
     </dialog>
     {notice && !screen && <div className="toast" role="status">{notice}<button aria-label="Fechar aviso" onClick={() => setNotice('')}>×</button></div>}
   </Context.Provider>;
-}
-
-export function FarmSummary({ areaId }: { areaId?: string }) {
-  const { farm: localFarm, areas, areasError, areasLoading, open } = usePanelTools();
-  const profile = areas.find(area => area.area_id === areaId)?.profile;
-  const farm = areaId ? (profile ? { ...profile, area: profile.name } : emptyFarm) : localFarm;
-  if (areaId && areasLoading) return <div className="farm-summary"><p role="status">Carregando cadastro da lavoura…</p></div>;
-  if (areaId && areasError) return <div className="farm-summary"><p>Cadastro da lavoura indisponível.</p><button className="inline-link" onClick={() => open('triage', areaId)}>Tentar novamente</button></div>;
-  return farm.area ? <div className="farm-summary"><div><strong>{farm.area}</strong><p>{farm.crop || 'Cultura não informada'} · Solo: {farm.soil || 'não informado'} · Irrigação: {farm.irrigation || 'não informada'}</p></div><button className="inline-link" onClick={() => open('triage', areaId)}>Editar perfil</button></div> : <div className="farm-summary"><div><strong>{areaId || 'Conheça melhor sua lavoura.'}</strong><p>Cadastre a lavoura, a cultura e o tipo de solo.</p></div><button className="button secondary" onClick={() => open('triage', areaId)}>Fazer cadastro e triagem</button></div>;
 }

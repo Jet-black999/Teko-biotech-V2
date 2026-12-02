@@ -1,4 +1,6 @@
-import { formatResult, numericDomain, validReading, type Profile, type Reading } from '../domain/model';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { ArrowDownToLine } from 'lucide-react';
+import { formatResult, numericDomain, toCsv, validReading, type Profile, type Reading } from '../domain/model';
 export const dateLabel = (time: number | null) => time === null ? 'Horário desconhecido' : new Date(time).toLocaleString('pt-BR', {
   day: '2-digit',
   month: '2-digit',
@@ -8,6 +10,39 @@ export const dateLabel = (time: number | null) => time === null ? 'Horário desc
 const sampleTime = new Intl.DateTimeFormat('pt-BR', {
   day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'
 });
+
+export function CsvButton({ profile, readings, filename }: { profile: Profile; readings: Reading[]; filename: string }) {
+  function download() {
+    const url = URL.createObjectURL(new Blob([toCsv(profile, readings)], { type: 'text/csv;charset=utf-8;' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  return <button className="button secondary" disabled={!readings.length} onClick={download}>
+    <ArrowDownToLine size={16} aria-hidden="true" />Exportar CSV
+  </button>;
+}
+
+export function TrendPanel({ title, hours, onPeriod, children }: {
+  title: string;
+  hours: number;
+  onPeriod: (hours: number) => void;
+  children: ReactNode;
+}) {
+  return <section className="panel trend-panel">
+    <div className="panel-head">
+      <h2>{title}</h2>
+      <div className="periods" role="group" aria-label="Período">
+        {[1, 6, 24].map(value => <button key={value} aria-pressed={value === hours} onClick={() => onPeriod(value)}>{value}h</button>)}
+      </div>
+    </div>
+    {children}
+  </section>;
+}
+
 export function HistoryChart({
   profile,
   readings
@@ -15,7 +50,7 @@ export function HistoryChart({
   profile: Profile;
   readings: Reading[];
 }) {
-  if (!readings.length) return <div className="empty">Nenhuma leitura com horário conhecido neste período.</div>;
+  if (!readings.length) return <p className="chart-empty">Nenhuma leitura no período.</p>;
   if (profile.kind === 'categorical') {
     const valid = readings.filter(r => validReading(profile, r));
     return <div className="distribution" aria-label="Distribuição dos resultados no período">{Object.entries(profile.choices).map(([key, choice]) => {
@@ -33,7 +68,7 @@ export function HistoryChart({
         return { value, label: value.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) };
       });
   const width = 560;
-  const height = 192;
+  const height = 224;
   const left = isState ? 176 : 64;
   const right = 12;
   const verticalPadding = isState ? 42 : 17;
@@ -59,7 +94,7 @@ export function HistoryChart({
     previous = time;
     return [{ reading, time, px, py }];
   });
-  if (!points.length) return <div className="empty">Nenhuma leitura válida para exibir no gráfico.</div>;
+  if (!points.length) return <p className="chart-empty">Nenhuma leitura válida no período.</p>;
   const label = profile.kind === 'numeric' && profile.unit ? `${profile.label} (${profile.unit})` : profile.label;
   const origins = new Set(points.map(({ reading }) => reading.source));
   const originLabel = origins.size > 1 ? 'Sensor físico e simulação' : origins.has('physical_sensor') ? 'Sensor físico' : 'Simulação';
@@ -70,21 +105,56 @@ export function HistoryChart({
         <line x1={left} x2={width - right} y1={y(value)} y2={y(value)} stroke="currentColor" opacity=".2" />
         <text x={left - 8} y={y(value)} dominantBaseline="middle" textAnchor="end">{tick}</text>
       </g>)}
-      <path d={path} fill="none" stroke={isState ? '#286f86' : '#327b59'} strokeWidth="2.5" strokeLinejoin="round" />
-      {points.map(({ reading, time, px, py }) => <circle key={reading.id} cx={px} cy={py} r={points.length > 50 ? 2 : 3} fill={isState ? '#286f86' : '#327b59'}>
+      <path className="chart-line" d={path} fill="none" stroke={isState ? '#286f86' : '#287451'} strokeWidth="2.5" strokeLinejoin="round" />
+      {points.map(({ reading, time, px, py }, index) => <circle key={reading.id}
+        className={index === points.length - 1 ? 'chart-point is-latest' : 'chart-point'}
+        cx={px} cy={py} r={points.length < 10 ? 4 : 3.5} fill={isState ? '#286f86' : '#287451'}>
         <title>{`${sampleTime.format(time)} · ${formatResult(profile, reading)}`}</title>
       </circle>)}
     </svg>
-    <div className="chart-times"><span>{axisTime(start)}</span>{end !== start && <span>{axisTime(end)}</span>}</div>
-    <figcaption><strong>{label} · {originLabel}.</strong> Intervalos superiores a 20 minutos aparecem como lacunas.</figcaption>
+    <div className="chart-times">
+      <span>{axisTime(start)}</span>
+      {end - start > 2 * 3600000 && <span>{axisTime((start + end) / 2)}</span>}
+      {end !== start && <span>{axisTime(end)}</span>}
+    </div>
+    <figcaption>{profile.kind === 'numeric' && profile.unit && <span>{profile.unit}</span>}<span>{originLabel}</span></figcaption>
   </figure>;
 }
 export function ReadingsTable({
   profile,
-  readings
+  readings,
+  compact = false,
 }: {
   profile: Profile;
   readings: Reading[];
+  compact?: boolean;
 }) {
-  return <div className="table-wrap"><table><caption>Leituras de {profile.label} · {readings.length} registros</caption><thead><tr><th scope="col">Coleta</th><th scope="col">Resultado</th><th scope="col">Qualidade</th><th scope="col">Origem</th></tr></thead><tbody>{[...readings].reverse().map(r => <tr key={r.id}><td>{dateLabel(r.measuredAt)}<small>Sequência {r.sequence}</small></td><td>{formatResult(profile, r)}</td><td>{r.quality === 'sensor_error' ? 'Erro de aquisição' : validReading(profile, r) ? 'Válido' : 'Incompatível'}</td><td>{r.source === 'simulation' ? 'Simulação' : 'Sensor físico'}</td></tr>)}</tbody></table>{!readings.length && <p className="empty">Nenhum registro disponível.</p>}</div>;
+  const table = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (location.hash !== '#readings') return;
+    const frame = requestAnimationFrame(() => {
+      table.current?.scrollIntoView({ block: 'start' });
+      table.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  return <div id="readings" className="table-wrap" ref={table} tabIndex={-1}>
+    {readings.length ? <table className={compact ? 'readings-table compact' : 'readings-table'}>
+      <caption>Leituras de {profile.label}</caption>
+      <thead><tr>
+        <th scope="col">Coleta</th>
+        <th scope="col">Resultado</th>
+        {!compact && <><th scope="col">Qualidade</th><th scope="col">Origem</th></>}
+      </tr></thead>
+      <tbody>{[...readings].reverse().map(reading => <tr key={reading.id}>
+        <td>{dateLabel(reading.measuredAt)}{!compact && <small>Sequência {reading.sequence}</small>}</td>
+        <td>{formatResult(profile, reading)}</td>
+        {!compact && <>
+          <td>{reading.quality === 'sensor_error' ? 'Erro de aquisição' : validReading(profile, reading) ? 'Válido' : 'Incompatível'}</td>
+          <td>{reading.source === 'simulation' ? 'Simulação' : 'Sensor físico'}</td>
+        </>}
+      </tr>)}</tbody>
+    </table> : <p className="panel-empty">Nenhuma leitura para listar.</p>}
+  </div>;
 }
