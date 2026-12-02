@@ -2,7 +2,7 @@
 
 O processo oficial é `phytosense_bot.py`. Ele consulta a API FastAPI em
 `backend/app/`, atende somente o chat autorizado e entrega notificações da
-outbox persistida pelo backend. Não acessa o SQLite nem consulta `backend/server.py`.
+outbox persistida pelo backend. Todos os dados de monitoramento vêm da API v1.
 
 ## Preparar
 

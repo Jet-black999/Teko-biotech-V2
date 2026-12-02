@@ -1,153 +1,110 @@
-# tekó biotech — portal de monitoramento para agricultura familiar
+# Tekó Biotech · Monitoramento de lavouras
 
-Projeto desenvolvido no **Hackathon das Engenharias UERGS 2026** por uma equipe de três desenvolvedores. O objetivo é coletar medições em pontos distribuídos, armazenar o histórico e permitir ao agricultor consultar informações pelo celular, computador e Telegram.
+O Tekó armazena leituras de pontos de monitoramento e permite consultá-las em um painel web e no bot Phytosense. O backend FastAPI grava em SQLite as leituras, os cadastros da lavoura e os alertas que o bot pode enviar. O painel React usa a mesma API para exibir a última leitura de cada canal, o histórico e os alertas.
 
-**A equipe adotou o nome tekó biotech; registro e domínio ainda estão em verificação.** Sensores e grandezas a medir continuam em definição. A arquitetura permite adaptar a apresentação sem vincular todo o sistema a um único sensor.
+## Subir a aplicação
 
-## Documentação principal
+Com o Docker em execução e o Docker Compose 2.24 ou superior, rode na raiz do repositório.
 
-Comece pelo **[PLANO-DO-PROJETO.md](PLANO-DO-PROJETO.md)**, na raiz do repositório. Ele reúne:
-
-- Arquitetura e responsabilidades dos componentes.
-- Divisão de trabalho dos três desenvolvedores e organização Git.
-- Contrato proposto de integração da API.
-- Etapas de entrega, critérios de aceite e roteiro de demonstração.
-
-Para a frente do Dev 1, consulte o **[PLANO-BACKEND.md](PLANO-BACKEND.md)**: módulos, persistência SQLite, transações, ingestão, consultas, motor de alertas, integração interna com o bot e ordem das entregas.
-
-O [índice da documentação](docs/README.md) reúne os guias dos componentes, a [organização do repositório](docs/ORGANIZACAO-REPOSITORIO.md), a direção do portal e os registros anteriores. O plano central descreve a arquitetura acordada para a integração.
-
-## Arquitetura do MVP
-
-```mermaid
-flowchart TD
-    N1["Nó ESP32 + sensores"] -->|ESP-NOW| G["ESP32 gateway"]
-    N2["Outro nó ESP32 + sensores"] -->|ESP-NOW| G
-    G --> F["Armazenamento persistente e painel local"]
-    G -->|Wi-Fi + HTTP na rede local| A["Notebook: FastAPI"]
-    A --> D["SQLite: leituras, regras e alertas"]
-    A --> W["Dashboard React: celular e PC"]
-    B["Bot Python"] <-->|API| A
-    B <-->|Internet| T["Telegram: consultas, avisos e link do painel"]
+```bash
+docker compose up --build -d --wait
+docker compose exec backend python -m app.manage seed-demo
 ```
 
-Os nós coletam e transmitem. O gateway recebe os dados, mantém pendências e encaminha à API. O backend valida, armazena e avalia regras; dashboard e bot consultam a mesma fonte de dados. O token do Telegram permanece no notebook.
+O primeiro comando sobe a API e o painel. O segundo cadastra os pontos de demonstração e a área `area-demo` no SQLite.
 
-A configuração inicial utiliza **notebook local**, com FastAPI e SQLite. O armazenamento e o painel embarcados serão centralizados no gateway. As funcionalidades planejadas ainda precisam ser integradas e validadas.
+- Abra a aba **Início** para conferir o painel. [Painel](http://localhost:8080)
+- Confira se a API retorna `status: ok` e `database: ok`. [Rota de saúde](http://localhost:8080/health)
+- Consulte as rotas disponíveis. [Documentação interativa da API](http://localhost:8080/docs)
 
-## Estado do desenvolvimento
+O painel passa as chamadas à API pelo mesmo endereço. Se o navegador tiver uma conexão antiga salva, abra **Configurações**, ajuste o **Endereço da API** para `http://localhost:8080` e clique em **Salvar conexão**.
 
-| Componente | Situação |
+Para abrir no celular, configure `TEKO_BIND_ADDRESS=0.0.0.0` no `.env` da raiz, execute `docker compose up -d --wait` e use `http://IP_DO_NOTEBOOK:8080` em um celular na mesma rede. Use esse endereço também no campo **Endereço da API** caso precise corrigir a conexão. Para usar outra porta, defina `TEKO_PORT` no mesmo arquivo.
+
+## Testar o painel e o cadastro
+
+### Gráficos com dados fictícios
+
+1. Abra **Configurações → Demonstração** ou acesse o [link direto da demonstração](http://localhost:8080/?mode=demo).
+2. Selecione um cartão para ver o gráfico de umidade do solo, temperatura do ar, umidade relativa do ar ou detecção de chuva. O gráfico da chuva alterna entre **Sem chuva** e **Chuva detectada**.
+3. Abra **Histórico** para filtrar as leituras e exportar o CSV do período escolhido. Em **Alertas**, selecione um exemplo para abrir o histórico do sensor.
+
+Esses dados são gerados no navegador. Para gravar leituras fictícias no SQLite, use a simulação integrada.
+
+### Cadastro persistente da lavoura
+
+Emita a credencial de edição para a primeira configuração. Guarde o valor exibido. Uma nova emissão invalida a credencial anterior.
+
+```bash
+docker compose exec backend python -m app.manage issue-area-token
+```
+
+1. Abra **Configurações → Dados da API** e volte ao painel.
+2. Abra **Minha lavoura**, selecione `area-demo` e preencha nome, cultura, solo e irrigação. Informe a credencial e clique em **Salvar e voltar ao painel**.
+3. Recarregue a página ou abra o painel em outro navegador conectado à mesma API. Em **Minha lavoura**, confira se os campos continuam preenchidos.
+
+## Testar leituras e alertas pela API
+
+Defina `SIMULATOR_ENABLED=true` em `backend/.env` e recrie o backend. Prepare o ponto do simulador e emita sua credencial na primeira configuração.
+
+```bash
+docker compose up -d --wait --force-recreate backend
+docker compose exec backend python -m app.manage prepare-simulator
+docker compose exec backend python -m app.manage issue-token gateway-simulator
+```
+
+1. No painel, abra **Configurações → Abrir simulação integrada** e cole a credencial de `gateway-simulator`.
+2. Clique em **Enviar valores de alerta** e depois em **Ver leituras e alertas no painel**. Confira as amostras 20, 21 e 22 no ponto **Simulação integrada** e a ocorrência ativa na aba **Alertas**.
+3. Reabra a simulação, informe a credencial e clique em **Enviar recuperação**. As amostras 36, 37 e 38 devem mudar a ocorrência para resolvida. Se o bot estiver configurado, confira também os dois avisos no chat. [Roteiro detalhado da simulação](docs/SIMULACAO-INTEGRADA.md)
+
+O simulador integrado usa um canal de sinal fictício. Para cadastrar na API os quatro canais exibidos no modo Demonstração, rode `docker compose exec backend python -m app.manage seed-sensor-demo`. O ponto **ESP32 · Sensores da apresentação** aparece em **Dados da API** e passa a mostrar valores quando recebe leituras pela API.
+
+## Testar o bot no Telegram
+
+Na primeira configuração, obtenha o `TELEGRAM_TOKEN` no BotFather e emita a credencial interna no banco do Compose. Reutilize a credencial interna se o bot já estiver configurado para esse banco.
+
+```bash
+docker compose exec backend python -m app.manage issue-bot-token
+```
+
+Copie o valor emitido para `BOT_SERVICE_TOKEN` em `bot/.env` e preencha `TELEGRAM_TOKEN` no mesmo arquivo. Em `backend/.env`, informe o ID do chat em `AUTHORIZED_TELEGRAM_CHAT_ID` e o endereço do painel em `DASHBOARD_URL`. Para abrir o painel pelo Telegram no celular, use `http://IP_DO_NOTEBOOK:8080` com o acesso pela rede local habilitado.
+
+Encerre outras instâncias do bot que usem o mesmo token e suba o perfil do Telegram.
+
+```bash
+docker compose --profile telegram up --build -d --wait
+```
+
+Se precisar descobrir o ID do chat, envie `/start` ao bot antes de preencher `AUTHORIZED_TELEGRAM_CHAT_ID`. Depois de salvar o valor, aplique a configuração com `docker compose up -d --wait --force-recreate backend`.
+
+| No chat autorizado | O que conferir |
 | --- | --- |
-| Frontend integrado | Implementado em `frontend/`, com modos API e demonstração separados, triagem da lavoura, simulação e consulta a pontos; integração completa precisa de aceite no notebook. |
-| Histórico e exportação | Gráficos, tabela, períodos e CSV disponíveis na demonstração do frontend. |
-| Bot Telegram | Phytosense adaptado à API v1: consultas, chat autorizado, painel e worker da outbox. Recebimento real depende do ensaio com Telegram. |
-| Hardware | Sketches organizados em `firmware/sensor_node/` e `firmware/gateway/`; integração com o contrato e ensaio completo precisam ser validados. |
-| API e banco | Backend MVP implementado: ingestão, catálogo, histórico, sessões, alertas numéricos e outbox do bot. 53 testes ASGI aprovados e testes manuais validados pelo usuário; integração física e envio real pelo bot pendentes. |
-| Fila persistente, sincronização e alertas | Especificados no plano; validação integrada pendente. |
-| Sensores e critérios de análise | Em definição. |
+| `/status` | Últimas leituras por ponto, incluindo as amostras da simulação integrada. |
+| `/lavoura` | Nome, cultura, solo e irrigação salvos em **Minha lavoura**. |
+| `/sensores` | Pontos de monitoramento cadastrados. |
+| `/alertas` | Ocorrências ativas. |
+| `/painel` | Link para o painel em **Dados da API**. |
 
-O foco atual é finalizar backend, frontend e Telegram com dados demonstrativos. Firmware, aquisição ESP e análise física serão desenvolvidos posteriormente. `frontend/` é a interface oficial; `web/` e `legacy/` são referências anteriores.
+Para testar a entrega de avisos, faça o envio de alerta e de recuperação pelo simulador com o bot em execução. [Guia do Phytosense](bot/README.md)
 
-O frontend ainda não está conectado a medições físicas. Os exemplos apresentados são simulações, sem comprovação de concentração, contaminação ou classificação agronômica. Critérios reais dependem da escolha dos sensores, calibração e validação do método.
+## Testar com as ESP32
 
-Os protótipos anteriores estão preservados em [legacy/](legacy/README.md). O fluxo atual do produto está em `frontend/`. O processo oficial do bot é `bot/phytosense_bot.py`; os módulos antigos não participam desse atendimento.
+O nó sensor lê temperatura e umidade do ar pelo DHT11 e o estado seco ou úmido do solo pela saída digital da sonda. Ele envia as amostras ao gateway por ESP-NOW. O gateway grava as pendências em LittleFS e as encaminha à API pela rede local.
 
-## Organização do repositório
+1. Habilite o acesso pela rede local e cadastre o ponto físico com `docker compose exec backend python -m app.manage seed-mvp-hardware`.
+2. Emita a credencial do gateway na primeira configuração com `docker compose exec backend python -m app.manage issue-token gateway-mvp-01`.
+3. Configure o gateway com `http://IP_DO_NOTEBOOK:8080/api/v1/readings`, ajuste o nó e grave as duas placas. [Pinagem, montagem e gravação](firmware/README.md)
+4. Em **Dados da API**, selecione **ESP32 · Ponto de monitoramento MVP**. Confira as últimas leituras no painel ou em `/api/v1/devices/node-mvp-01/latest`. O firmware atual envia as leituras com horário de coleta desconhecido. Elas aparecem na tabela de histórico, e o gráfico temporal exige horário sincronizado.
 
-```text
-PROJETO-HACKATON-2026/
-├── README.md
-├── PLANO-DO-PROJETO.md       # Referência central da equipe e contrato da API
-├── PLANO-BACKEND.md          # Entregas e organização do Dev 1
-├── frontend/                # Interface integrada em React, TypeScript e Vite
-├── backend/                 # API, banco, alertas e fila de notificações
-├── bot/                     # Bot Python e testes existentes
-├── firmware/                # Dev 3: sketches do nó e do gateway
-│   ├── sensor_node/
-│   └── gateway/
-├── skills/                  # Padrão sickn33/agentic-awesome-skills para IAs e Agentes
-├── docs/                    # Relatórios, planos e registros técnicos
-│   └── BIOSSENSOR-LOGICA-E-MERCADO.md # Lógica in-planta, física de solos e mercado
-├── web/                     # WebApp mobile PWA responsivo (GitHub Pages)
-├── legacy/                  # Protótipos anteriores, preservados
-│   ├── web/
-│   └── dashboard/
-├── extension/               # Extensão de acessibilidade existente
-└── assets/                  # Materiais de apresentação existentes
-```
-
-Concentrar novas telas em `frontend/`. O frontend atual é independente de `legacy/`. Consulte o [guia do firmware](firmware/README.md) e o [mapa dos caminhos alterados](docs/ORGANIZACAO-REPOSITORIO.md).
-
-## Executar o frontend
-
-Com Node.js e npm instalados, a partir da raiz do repositório:
+## Acompanhar e parar os serviços
 
 ```bash
-cd frontend
-npm ci
-npm run dev
+docker compose ps
+docker compose logs -f frontend backend
+docker compose --profile telegram logs -f bot
+docker compose --profile telegram down
 ```
 
-Abra o endereço **Local** informado pelo Vite, normalmente `http://localhost:5173`. Mantenha o terminal aberto.
+Use os logs do bot quando o perfil Telegram estiver ativo. O comando `down` para os serviços e preserva o banco no volume `teko_sqlite`. [Guia do backend](backend/README.md)
 
-Para acessar pelo celular, conecte celular e notebook à mesma rede e abra o endereço **Network** informado pelo Vite. `localhost` no celular aponta para o próprio celular.
-
-Para verificar e gerar o build:
-
-```bash
-npm test
-npm run build
-npm run preview
-```
-
-O build gera `frontend/dist/`. O roteiro de validação está no [README do frontend](frontend/README.md). A instalação exige acesso ao servidor de pacotes npm; houve timeout no Wi-Fi usado durante o desenvolvimento, enquanto a conexão móvel permitiu prosseguir.
-
-## Backend MVP
-
-A implementação está em **[backend/](backend/README.md)**. O banco passa para esquema **5**, preservando catálogo, tokens, leituras e sessões. O [aceite final do backend](backend/ENTREGA-FINAL-BACKEND.md) documenta alertas, reserva de notificações, retentativas e integração do Dev 2. O backend prepara e registra as mensagens; o bot realiza o envio real ao Telegram.
-
-Os alertas automáticos desta versão são numéricos e exigem horário de aquisição confiável e recente. Leituras sem horário continuam armazenadas, mas não abrem ou recuperam ocorrências. Isso precisa ser considerado na integração do firmware. Regras de exemplo são experimentais e voltadas à simulação.
-
-## Bot Telegram
-
-O [guia do bot Phytosense](bot/README.md) documenta configuração e ensaio completo. Para preparar o ambiente em Linux/macOS:
-
-```bash
-cd bot
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-```
-
-Preencha `TELEGRAM_TOKEN`, `BACKEND_API_URL` e `BOT_SERVICE_TOKEN` no `.env` do bot, sem versionar credenciais. Chat autorizado e endereço do frontend são configurados no backend. Inicie com `python phytosense_bot.py`; consulte o [guia de configuração](docs/CONFIGURACAO-TELEGRAM.md).
-
-O bot atende `/start`, `/status` (também `/planta`), `/sensores`, `/alertas`, `/painel` e `/ajuda`. O worker reserva notificações na API e confirma o envio ou informa falha; estado e retentativas permanecem no backend. Uma falha da API informa indisponibilidade, sem substituir os dados por simulação.
-
-No ensaio local, `/painel` deve enviar um link comum com o IP do notebook. O botão Mini App da implementação anterior exige HTTPS e precisa de tratamento diferente para um endereço HTTP local. Esse link local não é acessível fora da rede do notebook.
-
-## Funcionamento sem internet
-
-- Se a internet externa cair, mas a rede local e o notebook continuarem funcionando, a coleta, a API e o dashboard local poderão continuar após a integração.
-- Se o notebook ou a API estiver indisponível, o gateway deverá armazenar pendências para sincronização posterior.
-- O painel local leve do gateway permitirá consulta próxima, dentro da retenção disponível.
-- Telegram depende de internet; falhas de envio não devem bloquear aquisição e persistência.
-- Dados apenas em RAM nos nós podem ser perdidos após desligamento. Garantias de retenção exigem armazenamento persistente e teste.
-
-## Próximas entregas
-
-1. Validar o frontend no modo API com seleção de nó, canal e alertas.
-2. Integrar nó, gateway, armazenamento, referência de tempo, heartbeat e reenvio sem duplicações.
-3. Integrar o bot à fila persistente e validar recebimento real pelo Telegram.
-4. Escolher e calibrar sensores, adaptando seus perfis de análise.
-5. Validar o fluxo completo no celular e PC, incluindo interrupção e recuperação de conexão.
-
-Cada desenvolvedor trabalha em branch própria, com entregas pequenas e revisão por outro membro. Alterações no contrato devem acompanhar a documentação e ser combinadas com a equipe.
-
-## Demonstração integrada pelo painel
-
-O usuário confirmou o teste do frontend no celular e da integração inicial do
-Telegram. A próxima ferramenta está em **Configurações → Abrir simulação
-integrada**: salva valores fictícios em um ponto exclusivo no backend e usa
-o motor e a fila existentes. Consulte o [roteiro de preparação e teste](docs/SIMULACAO-INTEGRADA.md).
+Consulte o [índice da documentação](docs/README.md) e o [roteiro da demonstração física](docs/ROTEIRO-DE-DEMONSTRACAO-MVP.md).
