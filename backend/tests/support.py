@@ -56,7 +56,11 @@ class ASGITestCase(unittest.IsolatedAsyncioTestCase):
         response = next(m for m in messages if m["type"] == "http.response.start")
         output = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.response.body")
         response_headers = {k.decode(): v.decode() for k, v in response["headers"]}
-        return response["status"], json.loads(output) if output else None, response_headers
+        content_type = response_headers.get('content-type', '')
+        payload = None
+        if output:
+            payload = json.loads(output) if content_type.startswith('application/json') else output.decode()
+        return response["status"], payload, response_headers
 
     def count(self):
         with self.database.connection(readonly=True) as connection:

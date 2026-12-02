@@ -58,6 +58,7 @@ ou o IP privado do notebook. `BOT_WORKER_ID` identifica o worker local.
 | `/status`, `/planta` | Últimas leituras por ponto e canal. |
 | `/sensores` | Pontos cadastrados e contato por rádio. |
 | `/alertas` | Até 10 ocorrências ativas; demais detalhes no painel. |
+| `/lavoura` | Nome, cultura, solo e irrigação das áreas com cadastro salvo no painel. |
 | `/painel`, `/graficos` | Abre o frontend oficial no modo API. |
 
 As respostas preservam unidade, zero, falso, erro de aquisição, origem simulada

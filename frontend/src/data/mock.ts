@@ -1,17 +1,23 @@
 import type { Profile, Reading, Result } from '../domain/model';
 export type Scenario = 'ready' | 'empty' | 'error' | 'stale' | 'unknown';
+const numericPatterns: Record<string, { center: number; amplitude: number; cycle: number }> = {
+  'soil-moisture': { center: 55, amplitude: 18, cycle: 14 },
+  'air-temperature': { center: 23, amplitude: 6, cycle: 13 },
+  'air-humidity': { center: 70, amplitude: -18, cycle: 13 },
+  'temperature-demo': { center: 8, amplitude: 14, cycle: 8 }
+};
+
 export function sample(profile: Profile, sequence: number, time: number): Reading {
   let result: Result;
-  if (profile.kind === 'numeric') result = {
-    kind: 'numeric',
-    value: Math.round((profile.id === 'temperature-demo' ? 8 + 14 * Math.sin(sequence / 8) : 49 + 28 * Math.sin(sequence / 7)) * 10) / 10
-  };else if (profile.kind === 'categorical') result = {
-    kind: 'categorical',
-    value: ['a', 'b', 'c'][Math.floor(sequence / 4) % 3]
-  };else result = {
-    kind: 'boolean',
-    value: Math.floor(sequence / 3) % 2 === 0
-  };
+  if (profile.kind === 'numeric') {
+    const { center, amplitude, cycle } = numericPatterns[profile.id] ?? { center: 49, amplitude: 28, cycle: 7 };
+    result = { kind: 'numeric', value: Math.round((center + amplitude * Math.sin(sequence / cycle)) * 10) / 10 };
+  } else if (profile.kind === 'categorical') {
+    result = { kind: 'categorical', value: ['a', 'b', 'c'][Math.floor(sequence / 4) % 3] };
+  } else {
+    const wet = profile.id === 'rain-detected' ? sequence % 16 >= 12 : Math.floor(sequence / 3) % 2 === 0;
+    result = { kind: 'boolean', value: wet };
+  }
   return {
     id: `demo-${profile.id}-${sequence}`,
     deviceId: 'esp32-demo',

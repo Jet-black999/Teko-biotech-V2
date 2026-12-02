@@ -616,7 +616,8 @@ static void scheduleRetry() {
 static void syncOnePendingRecord() {
   if (!storageReady || WiFi.status() != WL_CONNECTED || !isConfigured(API_TOKEN) ||
       !isConfigured(API_URL) || !validId(GATEWAY_ID)) return;
-  if (!API_URL.endsWith("/api/v1/readings")) {
+  static const String apiUrl(API_URL);
+  if (!apiUrl.endsWith("/api/v1/readings")) {
     Serial.println(F("API_URL deve terminar exatamente em /api/v1/readings."));
     return;
   }
@@ -641,7 +642,7 @@ static void syncOnePendingRecord() {
 
   WiFiClient client;
   HTTPClient http;
-  if (!http.begin(client, API_URL)) {
+  if (!http.begin(client, apiUrl)) {
     Serial.println(F("Nao foi possivel abrir a conexao HTTP; registro permanece na fila."));
     scheduleRetry();
     return;
@@ -714,8 +715,13 @@ void setup() {
   Serial.println(F("Gateway ESP32 AgroSponge RS — ESP-NOW, LittleFS e HTTP."));
   Serial.println(F("Depois de corrigir uma rejeicao da API, digite r para reativar arquivos .blocked."));
   WiFi.mode(WIFI_STA);
-  Serial.print(F("MAC STA do gateway: "));
-  Serial.println(WiFi.macAddress());
+  uint8_t staMac[6];
+  if (esp_wifi_get_mac(WIFI_IF_STA, staMac) == ESP_OK) {
+    Serial.printf("MAC STA do gateway: %02X:%02X:%02X:%02X:%02X:%02X\n",
+                  staMac[0], staMac[1], staMac[2], staMac[3], staMac[4], staMac[5]);
+  } else {
+    Serial.println(F("Falha ao consultar o MAC STA do gateway."));
+  }
 
   if (!validId(GATEWAY_ID)) {
     Serial.println(F("Preencha GATEWAY_ID em firmware_config.h."));

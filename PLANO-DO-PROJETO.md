@@ -2,7 +2,9 @@
 
 Documento central para os três desenvolvedores do hackathon. Reúne a arquitetura acordada, divisão de responsabilidades, fluxo de trabalho, etapas de entrega e contrato proposto de integração.
 
-**Entrega de simulação integrada:** ferramenta nas configurações envia valores fictícios a um ponto exclusivo do backend. Esquema atual 5, com recibos idempotentes. O usuário confirmou os testes do frontend no celular e da integração inicial do Telegram; o ensaio real da nova ferramenta segue o [roteiro](docs/SIMULACAO-INTEGRADA.md).
+**Entrega de cadastro por área:** o esquema 6 salva nome da lavoura, cultura, solo e irrigação associados à área dos pontos. O painel consulta o perfil no backend e o bot o apresenta pelo comando `/lavoura`. A edição exige credencial própria.
+
+**Entrega de simulação integrada:** ferramenta nas configurações envia valores fictícios a um ponto exclusivo do backend. O esquema 5 introduziu recibos idempotentes. O usuário confirmou os testes do frontend no celular e da integração inicial do Telegram. O ensaio da ferramenta segue o [roteiro](docs/SIMULACAO-INTEGRADA.md).
 
 **Atualização de escopo:** a etapa atual concentra backend, `frontend/` oficial e bot Phytosense; firmware e análise na ESP ficam para depois. O [bot integrado](bot/README.md) já implementa consultas v1, chat autorizado, link do painel e worker da outbox. O ensaio automatizado cobre API/SQLite e transporte Telegram simulado; o recebimento real segue como aceite operacional. `web/` é referência anterior e não recebe desenvolvimento novo.
 

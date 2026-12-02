@@ -54,6 +54,18 @@ class Monitoring:
     def __init__(self, api):
         self.api = api
 
+    def farm_profiles(self):
+        areas = self.api.items('/api/v1/areas')['items']
+        parts = ['🌱 Cadastro da lavoura']
+        for area in areas:
+            profile = area['profile']
+            if profile:
+                parts.append(f"\n{profile['name']} ({area['area_id']})\n"
+                             f"Cultura: {profile['crop']}\nSolo: {profile['soil']}\nIrrigação: {profile['irrigation']}")
+        if len(parts) == 1:
+            return 'Nenhum perfil de lavoura cadastrado. Abra Minha lavoura no painel para preencher a triagem.'
+        return '\n'.join(parts)
+
     def status(self):
         nodes = [d for d in self.api.items("/api/v1/devices")["items"] if d["role"] == "node"]
         profiles = {(p["id"], p["version"]): p for p in self.api.items("/api/v1/profiles")["items"]}

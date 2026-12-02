@@ -1,0 +1,10 @@
+*
+!requirements.txt
+!requirements.lock.txt
+!app/
+!app/**
+!examples/
+!examples/**
+**/__pycache__/
+**/*.pyc
+**/.env*

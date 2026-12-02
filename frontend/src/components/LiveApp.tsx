@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, Bell, Copy, Cpu, History, LayoutDashboard, RefreshCw, Sprout, Wifi, WifiOff } from 'lucide-react';
 import { formatResult, inPeriod, toCsv, validReading, type Profile, type Reading } from '../domain/model';
+import { presentationProfiles } from '../domain/profiles';
 import { apiBase, loadAlerts, loadCatalog, loadHistory, loadLatest, loadUnknownTime, normalizeReading, type Alert, type Device, type LatestChannel, type NodeDevice } from '../data/api';
 import { dateLabel, HistoryChart, ReadingsTable } from './History';
 import { PanelActions, usePanelTools, FarmSummary } from './PanelTools';
+import { SensorCards } from './SensorCards';
 
 const tabs = [
   { id: 'overview', label: 'Início', icon: LayoutDashboard },
@@ -13,6 +15,7 @@ const tabs = [
 type Tab = typeof tabs[number]['id'] | 'device';
 const initialNode = new URLSearchParams(location.search).get('node') ?? '';
 const initialChannel = new URLSearchParams(location.search).get('channel') ?? '';
+const sensorProfileIds = [...presentationProfiles.map(profile => profile.id), 'soil-moisture-digital'];
 function tabFromHash(): Tab {
   const hash = location.hash.slice(1);
   if (hash === 'device') return 'device';
@@ -23,7 +26,7 @@ const pointLabel = (node: NodeDevice) => node.enabled === false ? 'Desativado' :
 const freshnessLabel = (status?: string) => ({ fresh: 'Leitura recente', stale: 'Leitura antiga', unknown: 'Recência desconhecida', no_data: 'Sem leitura' })[status as 'fresh'] ?? 'Sem informação';
 const when = (value: string | null | undefined) => value ? dateLabel(Date.parse(value)) : 'Horário desconhecido';
 export function LiveApp() {
-  const { farm, apiUrl, open } = usePanelTools();
+  const { areas, apiUrl, open } = usePanelTools();
   const [tab, setTab] = useState<Tab>(tabFromHash);
   const [base, setBase] = useState(() => { try { return apiUrl ? apiBase(apiUrl) : ''; } catch { return ''; } });
   useEffect(() => {
@@ -38,7 +41,7 @@ export function LiveApp() {
   const [hours, setHours] = useState(6);
   const [auto, setAuto] = useState(true);
   const [revision, setRevision] = useState(0);
-  const [latestChannels, setLatestChannels] = useState<LatestChannel[]>([]);
+  const [snapshot, setSnapshot] = useState<{ base: string; nodeId: string; channels: LatestChannel[] } | null>(null);
   const [known, setKnown] = useState<Reading[]>([]);
   const [unknown, setUnknown] = useState<Reading[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
@@ -53,10 +56,25 @@ export function LiveApp() {
   const pageKey = useRef('');
   const nodes = (catalog?.devices.filter((device): device is NodeDevice => device.role === 'node') ?? []);
   const node = nodes.find(n => n.id === nodeId) ?? nodes[0];
-  const channel = node?.channels.find(c => c.channel_id === channelId) ?? node?.channels[0];
+  const farmName = areas.find(area => area.area_id === node?.area_id)?.profile?.name;
+  const sensorChannels = sensorProfileIds.flatMap(profileId => node?.channels.filter(item => item.profile_id === profileId) ?? []);
+  const channel = node?.channels.find(c => c.channel_id === channelId) ?? sensorChannels[0] ?? node?.channels[0];
   const profile = catalog?.profiles.find(p => p.id === channel?.profile_id && p.version === channel.profile_version);
+  const latestChannels = snapshot && snapshot.base === base && snapshot.nodeId === node?.id ? snapshot.channels : [];
   const latestChannel = latestChannels.find(c => c.channel_id === channel?.channel_id);
   const last = latestChannel?.reading ? normalizeReading(latestChannel.reading) : null;
+  const sensorCards = sensorChannels.map(item => {
+    const definition = catalog?.profiles.find(p => p.id === item.profile_id && p.version === item.profile_version);
+    const current = latestChannels.find(c => c.channel_id === item.channel_id);
+    const reading = current?.reading ? normalizeReading(current.reading) : null;
+    const origin = reading?.source === 'simulation' ? 'Simulação' : 'Sensor físico';
+    return {
+      id: item.channel_id, profileId: item.profile_id, label: item.name,
+      result: definition ? formatResult(definition, reading ?? undefined) : 'Perfil indisponível',
+      detail: reading ? `${origin} · ${dateLabel(reading.measuredAt)}` : freshnessLabel(current?.freshness.status ?? 'no_data')
+    };
+  });
+  const hasSelectedCard = sensorCards.some(item => item.id === channel?.channel_id);
   const filtered = inPeriod(known, Date.now(), hours);
   const allRows = [...filtered, ...unknown];
   const valid = profile ? filtered.filter(r => validReading(profile, r)) : [];
@@ -95,7 +113,6 @@ export function LiveApp() {
     pageKey.current = `${base}|${node.id}|${channel.channel_id}|${start}`;
     setDataLoading(true);
     setDataError('');
-    setLatestChannels([]);
     setKnown([]);
     setUnknown([]);
     setAlerts([]);
@@ -111,7 +128,8 @@ export function LiveApp() {
         return [];
       })
     ]).then(([latest, history, undated, occurrences]) => {
-      setLatestChannels(latest);
+      if (controller.signal.aborted) return;
+      setSnapshot({ base, nodeId: node.id, channels: latest });
       setKnown(history.readings);
       setNextCursor(history.nextCursor);
       setUnknown(undated);
@@ -161,11 +179,12 @@ export function LiveApp() {
 
   return <div className="app-shell">
     <a className="skip-link" href="#main" onClick={event => { event.preventDefault(); document.getElementById('main')?.focus(); }}>Pular para conteúdo</a>
-    <aside className="sidebar"><a href="#overview" className="brand"><span className="brand-icon"><Sprout /></span><span>tekó <b>biotech</b><small>MONITORAMENTO NO CAMPO</small></span></a><div className="workspace"><span className="dot" /><div><strong>{farm.area || node?.area_id || 'Área de monitoramento'}</strong><small>{node?.name ?? 'Conecte sua API'}</small></div></div><p className="nav-caption">ACOMPANHAMENTO</p><nav aria-label="Seções">{tabs.map(item => <a href={`#${item.id}`} key={item.id} aria-current={tab === item.id ? 'page' : undefined}><item.icon size={20} /><span>{item.label}</span></a>)}</nav><div className="sidebar-note"><Sprout size={22} /><strong>Do campo à informação.</strong><p>Leituras recebidas pelo notebook da equipe.</p><button onClick={share}><Copy size={16} /> Compartilhar painel</button></div><small className="sidebar-footer">API de monitoramento · v1</small></aside>
-    <div className="main-shell"><header className="topbar"><span>Monitoramento <span className="muted">/ {tabs.find(item => item.id === tab)?.label ?? 'Detalhes do ponto'}</span></span><div className="topbar-actions"><span className="live-tag"><Wifi size={15} /> API</span><PanelActions /></div></header>
+    <aside className="sidebar"><a href="#overview" className="brand"><span className="brand-icon"><Sprout /></span><span>tekó <b>biotech</b><small>MONITORAMENTO NO CAMPO</small></span></a><div className="workspace"><span className="dot" /><div><strong>{farmName || node?.area_id || 'Área de monitoramento'}</strong><small>{node?.name ?? 'Conecte sua API'}</small></div></div><p className="nav-caption">ACOMPANHAMENTO</p><nav aria-label="Seções">{tabs.map(item => <a href={`#${item.id}`} key={item.id} aria-current={tab === item.id ? 'page' : undefined}><item.icon size={20} /><span>{item.label}</span></a>)}</nav><div className="sidebar-note"><Sprout size={22} /><strong>Do campo à informação.</strong><p>Leituras recebidas pelo notebook da equipe.</p><button onClick={share}><Copy size={16} /> Compartilhar painel</button></div><small className="sidebar-footer">API de monitoramento · v1</small></aside>
+    <div className="main-shell"><header className="topbar"><span>Monitoramento <span className="muted">/ {tabs.find(item => item.id === tab)?.label ?? 'Detalhes do ponto'}</span></span><div className="topbar-actions"><span className="live-tag"><Wifi size={15} /> API</span><PanelActions areaId={node?.area_id} /></div></header>
       <main id="main" tabIndex={-1}>
-        <div className="page-heading"><div><p className="eyebrow">DADOS DA SUA ÁREA</p><h1>{tab === 'overview' ? farm.area ? `Um olhar sobre ${farm.area}.` : 'Sua lavoura, de perto.' : tab === 'history' ? 'Histórico de leituras.' : tab === 'alerts' ? 'Ocorrências da área.' : tab === 'device' ? 'Unidade de monitoramento.' : 'Sua lavoura e a solução.'}</h1><p>Acompanhe as leituras, a atualização e o que merece sua atenção.</p></div><button className="button secondary share-button" onClick={share}><Copy size={17} /> Copiar link</button></div>
-        {tab === 'overview' && <FarmSummary />}
+        <div className="page-heading"><div><p className="eyebrow">DADOS DA SUA ÁREA</p><h1>{tab === 'overview' ? farmName ? `Um olhar sobre ${farmName}.` : 'Sua lavoura, de perto.' : tab === 'history' ? 'Histórico de leituras.' : tab === 'alerts' ? 'Ocorrências da área.' : tab === 'device' ? 'Unidade de monitoramento.' : 'Sua lavoura e a solução.'}</h1><p>Acompanhe as leituras, a atualização e o que merece sua atenção.</p></div><button className="button secondary share-button" onClick={share}><Copy size={17} /> Copiar link</button></div>
+        {tab === 'overview' && node && <FarmSummary areaId={node.area_id} />}
+        {tab === 'overview' && sensorCards.length > 0 && <SensorCards items={sensorCards} selected={channel?.channel_id ?? ''} onSelect={setChannelId} />}
         {!base && <div className="empty"><h2>Conecte seu monitoramento</h2><p>Configure o endereço da API para carregar as leituras da lavoura.</p><button className="button secondary" onClick={() => open('settings')}>Abrir configurações</button></div>}
         {catalogLoading && <p className="notice" role="status">Carregando nós, canais e perfis…</p>}
         {catalogError && <p className="error" role="alert">{catalogError} <button className="inline-link" onClick={() => setRevision(n => n + 1)}>Tentar novamente</button> <button className="inline-link" onClick={() => open('settings')}>Editar conexão</button></p>}
@@ -179,7 +198,7 @@ export function LiveApp() {
           {latestChannel?.selection === 'ambiguous_sessions' && <p className="notice">A API não consegue escolher a sessão mais recente deste canal. O histórico continua disponível, mas o último resultado fica indefinido.</p>}
           {latestChannel?.selection === 'reported_session' && !last && <p className="notice">Nova sessão informada; ainda não há leitura recebida nela.</p>}
           <>
-            {tab === 'overview' && <><section className="metrics" aria-label="Resumo"><article className="metric primary"><span>Último resultado</span><strong className="result-value">{result}</strong><small>{last ? dateLabel(last.measuredAt) : 'Aguardando leitura'} · {last?.source === 'physical_sensor' ? 'Sensor físico' : last?.source === 'simulation' ? 'Simulação recebida pela API' : 'Sem origem'}</small></article><article className="metric"><span>Estado do canal</span><strong className="status-value">{freshnessLabel(latestChannel?.freshness.status)}</strong><small>{latestChannel?.freshness.status === 'stale' ? 'A última aquisição passou do prazo configurado.' : 'Recência calculada pela API.'}</small></article><article className="metric"><span>{profile?.kind === 'numeric' ? 'Média carregada' : 'Resultados carregados'}</span><strong className="result-value">{profile?.kind === 'numeric' ? average === null ? '—' : `${average.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ${profile.unit}` : valid.length}</strong><small>Últimas {hours} horas · {filtered.length} registros carregados</small></article></section><section className="panel"><div className="panel-head"><div><h2>Histórico da análise</h2><p>Leituras pelo horário de aquisição.</p></div><div className="periods" aria-label="Período">{[1, 6, 24].map(value => <button key={value} aria-pressed={hours === value} onClick={() => setHours(value)}>{value}h</button>)}</div></div>{timeline}<div className="panel-footer"><a href="#history">Ver tabela de leituras</a><button onClick={exportCsv} disabled={!allRows.length || !profile}><ArrowDownToLine size={16} /> Exportar CSV</button></div></section><div className="bottom-grid"><section className="panel"><h2>Ocorrências</h2><p className="status-copy">{alertsError ? 'Indisponíveis' : `${alerts.filter(alert => alert.status === 'active').length} ativas carregadas`}</p><p className="muted">Eventos avaliados e persistidos pela API.</p><a className="inline-link" href="#alerts">Ver ocorrências →</a></section><section className="panel device-summary"><h2>Comunicação</h2><p className="status-copy">{contactLabel(node.radio_contact.status)}</p><p className="muted">Último contato informado: {when(node.radio_contact.observed_at)}</p><a className="inline-link" href="#device">Ver dispositivo →</a></section></div></>}
+            {tab === 'overview' && <>{!hasSelectedCard && <section className="metrics" aria-label="Resumo"><article className="metric primary"><span>Último resultado</span><strong className="result-value">{result}</strong><small>{last ? dateLabel(last.measuredAt) : 'Aguardando leitura'} · {last?.source === 'physical_sensor' ? 'Sensor físico' : last?.source === 'simulation' ? 'Simulação recebida pela API' : 'Sem origem'}</small></article><article className="metric"><span>Estado do canal</span><strong className="status-value">{freshnessLabel(latestChannel?.freshness.status)}</strong><small>{latestChannel?.freshness.status === 'stale' ? 'A última aquisição passou do prazo configurado.' : 'Recência calculada pela API.'}</small></article><article className="metric"><span>{profile?.kind === 'numeric' ? 'Média carregada' : 'Resultados carregados'}</span><strong className="result-value">{profile?.kind === 'numeric' ? average === null ? '—' : `${average.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ${profile.unit}` : valid.length}</strong><small>Últimas {hours} horas · {filtered.length} registros carregados</small></article></section>}<section className="panel"><div className="panel-head"><div><h2>{profile?.label ?? channel.name}</h2><p>Leituras pelo horário de aquisição.</p></div><div className="periods" aria-label="Período">{[1, 6, 24].map(value => <button key={value} aria-pressed={hours === value} onClick={() => setHours(value)}>{value}h</button>)}</div></div>{timeline}<div className="panel-footer"><a href="#history">Ver tabela de leituras</a><button onClick={exportCsv} disabled={!allRows.length || !profile}><ArrowDownToLine size={16} /> Exportar CSV</button></div></section><div className="bottom-grid"><section className="panel"><h2>Ocorrências</h2><p className="status-copy">{alertsError ? 'Indisponíveis' : `${alerts.filter(alert => alert.status === 'active').length} ativas carregadas`}</p><p className="muted">Eventos avaliados e persistidos pela API.</p><a className="inline-link" href="#alerts">Ver ocorrências →</a></section><section className="panel device-summary"><h2>Comunicação</h2><p className="status-copy">{contactLabel(node.radio_contact.status)}</p><p className="muted">Último contato informado: {when(node.radio_contact.observed_at)}</p><a className="inline-link" href="#device">Ver dispositivo →</a></section></div></>}
             {tab === 'history' && <section className="panel"><div className="panel-head"><div><h2>Histórico e exportação</h2><p>Os dados são filtrados pela aquisição, quando o horário é conhecido.</p></div><label className="field">Período<select value={hours} onChange={event => setHours(Number(event.target.value))}>{[1, 6, 24].map(value => <option key={value} value={value}>{value} horas</option>)}</select></label></div>{timeline}<button className="button secondary" onClick={exportCsv} disabled={!allRows.length || !profile}><ArrowDownToLine size={16} /> Exportar CSV</button>{profile && <ReadingsTable profile={profile} readings={allRows} />}{nextCursor && <button className="button secondary load-more" onClick={loadMore} disabled={moreLoading}>{moreLoading ? 'Carregando…' : 'Carregar mais leituras'}</button>}</section>}
             {tab === 'overview' && <section className="panel"><h2>Pontos de monitoramento</h2><p className="muted">Estado de comunicação informado pela API. Um ponto sem contato não é necessariamente um ponto desativado.</p><div className="point-list">{nodes.map(item => <button key={item.id} onClick={() => { setNodeId(item.id); setChannelId(''); }}><span><strong>{item.name}</strong><small>{item.area_id} · {item.id}</small></span><span className="point-state">{pointLabel(item)}</span></button>)}</div></section>}
             {tab === 'alerts' && <section className="panel"><h2>Estado técnico do ponto</h2><dl className="device-data"><div><dt>Comunicação do nó</dt><dd>{pointLabel(node)}</dd></div><div><dt>Recência do canal</dt><dd>{freshnessLabel(latestChannel?.freshness.status)}</dd></div><div><dt>Desativação intencional</dt><dd>{node.enabled === false ? 'Sim' : node.enabled === true ? 'Não' : 'Não informada'}</dd></div></dl><p className="muted">A perda de comunicação e a desativação são estados diferentes. As ocorrências persistidas aparecem abaixo.</p></section>}

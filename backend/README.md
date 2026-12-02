@@ -28,7 +28,7 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
 No notebook: http://localhost:8000, http://localhost:8000/health e http://localhost:8000/docs. No celular na mesma LAN, usar o IP do notebook em lugar de `localhost`. `0.0.0.0` é o endereço de escuta.
 
-`/health` confirma esquema **5**. O contrato de aquisição e heartbeat continua `schema_version: 1`. Migração não apaga dados; o seed é explícito e não duplica nem sobrescreve cadastros existentes. O seed comum cria 1 gateway, 2 nós, 4 perfis e 8 canais, sem regras nem medições automáticas.
+`/health` confirma esquema **6**. O contrato de aquisição e heartbeat continua `schema_version: 1`. A migração preserva dados existentes. O seed explícito e repetível cria 1 gateway, 2 nós, 4 perfis e 8 canais, sem regras nem medições automáticas.
 
 ## Rotas públicas da demonstração na LAN
 
@@ -41,6 +41,8 @@ No notebook: http://localhost:8000, http://localhost:8000/health e http://localh
 | GET | `/api/v1/readings` | Histórico por nó/canal/período/origem, com cursor. |
 | GET | `/api/v1/devices` | Gateways, nós e canais, sem credenciais. |
 | GET | `/api/v1/devices/{node_id}/latest` | Última aquisição e qualidade de recência. |
+| GET | `/api/v1/areas` | Áreas dos pontos cadastrados e respectivos perfis de lavoura. |
+| PUT | `/api/v1/areas/{area_id}/profile` | Cria ou atualiza o perfil com `AreaEditorToken`. |
 | POST | `/api/v1/gateways/{gateway_id}/heartbeat` | Sessões e contato, com `GatewayToken`. |
 | GET | `/api/v1/alert-rules` | Critérios cadastrados e estado de avaliação. |
 | GET | `/api/v1/alerts` | Ocorrências paginadas, com filtros. |
@@ -48,6 +50,18 @@ No notebook: http://localhost:8000, http://localhost:8000/health e http://localh
 | GET | `/api/v1/alert-evaluations/summary` | Motivos de avaliação ou não avaliação. |
 
 As consultas desse MVP usam dados de demonstração na LAN. Autenticação multiusuário e múltiplas propriedades continuam fora do escopo inicial. CORS permite somente origens configuradas e não substitui autenticação.
+
+## Perfil da lavoura
+
+O perfil pertence ao `area_id`, compartilhado pelos pontos daquela área. A
+lista devolve `profile: null` para áreas que ainda aguardam triagem. O `PUT`
+recebe `name`, `crop`, `soil`, `irrigation` e `revision`. Use revisão `0` no
+primeiro cadastro e a revisão retornada pela API nas alterações. Uma edição
+com revisão antiga e conteúdo divergente recebe `409`.
+
+Emita `AreaEditorToken` com `python -m app.manage issue-area-token`. A emissão
+invalida a credencial anterior de edição de áreas. O token é exigido para
+gravar. A leitura segue o acesso de rede das demais consultas do painel.
 
 ## API interna do bot
 

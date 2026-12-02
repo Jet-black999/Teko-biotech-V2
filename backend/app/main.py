@@ -18,6 +18,7 @@ from .routers.readings import router as readings_router
 from .routers.devices import router as devices_router
 from .routers.gateways import router as gateways_router
 from .routers.alerts import router as alerts_router
+from .routers.areas import router as areas_router
 from .routers.simulator import router as simulator_router
 from .routers.notifications import router as notifications_router
 
@@ -37,13 +38,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.database = database
     app.state.settings = settings
     app.add_middleware(BodyLimitMiddleware)
-    app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"], allow_credentials=False)
+    app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST", "PUT"], allow_headers=["Authorization", "Content-Type"], allow_credentials=False)
     app.include_router(health_router)
     app.include_router(profiles_router)
     app.include_router(readings_router)
     app.include_router(devices_router)
     app.include_router(gateways_router)
     app.include_router(alerts_router)
+    app.include_router(areas_router)
     app.include_router(notifications_router)
     app.include_router(simulator_router)
 

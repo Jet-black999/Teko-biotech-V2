@@ -21,7 +21,7 @@ O pote de barro e a água devem ser explicados separadamente da célula microbia
 | Última leitura, recência e histórico | Endpoints de últimas leituras e histórico estão disponíveis | Definir perfis dos sensores reais e nomes claros |
 | Ponto desativado | Não há campo explícito de desativação no contrato atual | Acrescentar estado administrativo, horário e motivo; não inferir de `stale` |
 | Alertas de manutenção do gateway | API expõe ocorrências, mas o painel embarcado e suas regras técnicas são trabalho próprio | Definir eventos para sensor com falha, falta de envio, gateway sem contato e recuperação |
-| Triagem da lavoura | Solo, cultura e irrigação ficam somente no navegador | Definir se a API persistirá esses dados por área e quem pode editá-los |
+| Triagem da lavoura | Perfil por área no SQLite, consultável no painel e pelo comando `/lavoura` | Edição autorizada por credencial própria. Demonstração local mantém o perfil no navegador. |
 | Economia | A interface calcula um valor ilustrativo a partir de litros e R$/m³ informados | Definir método validado, origem do volume e referência monetária |
 | Vendaval | Cenário informativo/manual no frontend | Definir sensor ou fonte meteorológica e critérios antes de alerta automático |
 | Bot Tekó | Código atual ainda descreve a proposta antiga | Redesenhar comandos e mensagens antes de configurar o nome no Telegram |

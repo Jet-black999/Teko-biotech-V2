@@ -13,7 +13,7 @@ from unittest.mock import patch
 from app.config import Settings
 from app.database import Database
 from app.main import create_app
-from app.seed import seed_demo
+from app.seed import seed_demo, seed_mvp_hardware, seed_sensor_demo
 from app.security import issue_token
 
 EXAMPLE = json.loads((Path(__file__).resolve().parent.parent / "examples/readings-batch.json").read_text())
@@ -23,6 +23,75 @@ from support import ASGITestCase
 
 
 class IngestionTests(ASGITestCase):
+    async def test_mvp_hardware_accepts_digital_soil_and_independent_sensor_errors(self):
+        seed_sensor_demo(self.database)
+        counts = seed_mvp_hardware(self.database)
+        self.assertEqual(seed_mvp_hardware(self.database), counts)
+        gateway_id = "gateway-mvp-01"
+        node_id = "node-mvp-01"
+        token = issue_token(self.database, gateway_id)
+        soil = dict(
+            EXAMPLE["readings"][0], node_id=node_id, sensor_id="soil-sensor-01",
+            channel_id="soil-moisture-digital-01", profile_id="soil-moisture-digital",
+            source="physical_sensor", result={"kind": "boolean", "value": False},
+        )
+        temperature = dict(soil, sequence=43, sensor_id="air-sensor-01", channel_id="air-temperature-01",
+                           profile_id="air-temperature", quality="sensor_error", result=None)
+        humidity = dict(soil, sequence=44, sensor_id="air-sensor-01", channel_id="air-humidity-01",
+                        profile_id="air-humidity", result={"kind": "numeric", "value": 72.4})
+        wet = dict(soil, sequence=45, result={"kind": "boolean", "value": True})
+        percent = dict(soil, sequence=46, result={"kind": "numeric", "value": 30})
+        batch = {"schema_version": 1, "gateway_id": gateway_id, "readings": [soil, temperature, humidity, wet, percent]}
+
+        status, response, _ = await self.request(data=batch, token=token)
+        self.assertEqual(status, 200)
+        self.assertEqual([item["status"] for item in response["results"]], ["accepted"] * 4 + ["rejected"])
+        self.assertEqual(response["results"][-1]["error_code"], "result_kind_mismatch")
+        _, response, _ = await self.request(data=batch, token=token)
+        self.assertEqual([item["status"] for item in response["results"]], ["duplicate"] * 4 + ["rejected"])
+        _, latest, _ = await self.request(f"/api/v1/devices/{node_id}/latest", method="GET", token=False)
+        self.assertEqual({item["channel_id"]: item["reading"]["result"] for item in latest["channels"]}, {
+            "air-temperature-01": None, "air-humidity-01": humidity["result"],
+            "soil-moisture-digital-01": wet["result"],
+        })
+
+    async def test_presentation_catalog_accepts_all_four_measurements(self):
+        counts = seed_sensor_demo(self.database)
+        self.assertEqual(counts, {"gateways": 2, "nodes": 3, "profiles": 8, "channels": 12})
+        self.assertEqual(seed_sensor_demo(self.database), counts)
+        gateway_id = "gateway-sensors-01"
+        node_id = "node-sensors-01"
+        token = issue_token(self.database, gateway_id)
+        channels = [
+            ("soil-moisture-01", "soil-sensor-01", "soil-moisture", {"kind": "numeric", "value": 51.2}),
+            ("air-temperature-01", "air-sensor-01", "air-temperature", {"kind": "numeric", "value": 24.6}),
+            ("air-humidity-01", "air-sensor-01", "air-humidity", {"kind": "numeric", "value": 72.4}),
+            ("rain-01", "rain-sensor-01", "rain-detected", {"kind": "boolean", "value": False}),
+        ]
+        readings = [dict(
+            EXAMPLE["readings"][0], node_id=node_id, channel_id=channel_id,
+            sensor_id=sensor_id, profile_id=profile_id, result=result,
+            measured_at="2026-11-13T12:00:00Z", time_quality="synchronized", source="physical_sensor",
+        ) for channel_id, sensor_id, profile_id, result in channels]
+        wet = dict(readings[-1], sequence=readings[-1]["sequence"] + 1,
+                   measured_at="2026-11-13T12:00:10Z", result={"kind": "boolean", "value": True})
+        status, response, _ = await self.request(
+            data={"schema_version": 1, "gateway_id": gateway_id, "readings": [*readings, wet]}, token=token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual([item["status"] for item in response["results"]], ["accepted"] * 5)
+        status, latest, _ = await self.request(f"/api/v1/devices/{node_id}/latest", method="GET", token=False)
+        self.assertEqual(status, 200)
+        self.assertEqual({item["channel_id"]: item["reading"]["result"] for item in latest["channels"]},
+                         {**{item["channel_id"]: item["result"] for item in readings}, "rain-01": wet["result"]})
+        status, history, _ = await self.request(
+            f"/api/v1/readings?node_id={node_id}&channel_id=rain-01&time_quality=synchronized", method="GET", token=False,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(history["items"]), 2)
+        self.assertIs(history["items"][0]["result"]["value"], True)
+        self.assertIs(history["items"][1]["result"]["value"], False)
+
     async def test_accepted_duplicate_conflict_and_no_overwrite(self):
         first = await self.request()
         self.assertEqual(first[0], 200)
@@ -146,7 +215,7 @@ class IngestionTests(ASGITestCase):
         self.assertEqual(self.count(),1)
 
     async def test_profiles_health_and_unauthorized_node(self):
-        self.assertEqual((await self.request('/health',method='GET',token=False))[1],{'status':'ok','database':'ok','schema_version':5})
+        self.assertEqual((await self.request('/health',method='GET',token=False))[1],{'status':'ok','database':'ok','schema_version':6})
         response=await self.request('/api/v1/profiles',method='GET',token=False)
         self.assertEqual(response[0],200);self.assertEqual(len(response[1]['items']),4)
         with self.database.transaction() as c:
@@ -177,7 +246,7 @@ class MigrationUpgradeTests(unittest.TestCase):
                 self.assertEqual(database.initialize(),3)
                 seed_demo(database)
                 receive_heartbeat(database,'gateway-demo-01',Heartbeat.model_validate({'schema_version':1,'gateway_boot_id':'g1','gateway_boot_count':1,'sequence':10,'nodes':[{'node_id':'node-demo-01','node_boot_id':'n1','node_boot_count':1}]}))
-            self.assertEqual(database.initialize(),5)
+            self.assertEqual(database.initialize(),6)
             issue_bot_token(database)
             with database.connection(readonly=True) as c:
                 self.assertEqual(c.execute('SELECT heartbeat_sequence FROM gateways').fetchone()[0],10)
@@ -205,7 +274,7 @@ class MigrationUpgradeTests(unittest.TestCase):
                     previous_id=insert_reading(c,EXAMPLE['gateway_id'],reading,acquisition_json(reading),utc_now())
                 with database.connection(readonly=True) as c:
                     old_hash=c.execute('SELECT token_hash FROM gateways').fetchone()[0]
-            self.assertEqual(database.initialize(),5)
+            self.assertEqual(database.initialize(),6)
             self.assertEqual(ingest(database,ReadingBatch.model_validate(EXAMPLE)).results[0].status,'duplicate')
             with database.connection(readonly=True) as c:
                 self.assertEqual(c.execute('SELECT token_hash FROM gateways').fetchone()[0],old_hash)
@@ -224,8 +293,8 @@ class MigrationUpgradeTests(unittest.TestCase):
                 seed_demo(database)
                 with database.transaction() as c:
                     c.execute("UPDATE gateways SET name='Cadastro preservado' WHERE id='gateway-demo-01'")
-            self.assertEqual(database.initialize(), 5)
-            self.assertEqual(database.initialize(), 5)
+            self.assertEqual(database.initialize(), 6)
+            self.assertEqual(database.initialize(), 6)
             with database.connection(readonly=True) as c:
                 self.assertEqual(c.execute('SELECT COUNT(*) FROM channels').fetchone()[0], 8)
                 self.assertEqual(c.execute('SELECT name FROM gateways').fetchone()[0], 'Cadastro preservado')

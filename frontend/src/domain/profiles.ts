@@ -1,4 +1,28 @@
 import type { Profile } from './model';
+
+export const presentationProfiles: Profile[] = [
+  {
+    id: 'soil-moisture', version: 1, label: 'Umidade do solo',
+    description: 'Percentual de umidade na escala calibrada para o sensor.',
+    kind: 'numeric', unit: '%', decimals: 1, domain: [0, 100]
+  },
+  {
+    id: 'air-temperature', version: 1, label: 'Temperatura do ar',
+    description: 'Temperatura do ar em graus Celsius no ponto de coleta.',
+    kind: 'numeric', unit: '°C', decimals: 1
+  },
+  {
+    id: 'air-humidity', version: 1, label: 'Umidade do ar',
+    description: 'Umidade relativa do ar no ponto de coleta.',
+    kind: 'numeric', unit: '%', decimals: 1, domain: [0, 100]
+  },
+  {
+    id: 'rain-detected', version: 1, label: 'Detecção de chuva',
+    description: 'Estado de detecção de gotas no sensor de chuva.',
+    kind: 'boolean', labels: { yes: 'Chuva detectada', no: 'Sem chuva' }
+  }
+];
+
 export const profiles: Profile[] = [{
   id: 'signal-demo',
   version: 1,

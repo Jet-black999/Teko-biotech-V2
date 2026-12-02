@@ -79,7 +79,7 @@ def test_zero_false_categories_error_and_time_unknown():
     assert "sem leitura" in reading_text({"name": "Sinal", "reading": None}, profiles)
 
 
-@pytest.mark.parametrize("command", ["/status", "/sensores", "/alertas", "/painel", "/start"])
+@pytest.mark.parametrize("command", ["/status", "/sensores", "/alertas", "/lavoura", "/painel", "/start"])
 def test_unauthorized_chat_cannot_query_monitoring(command):
     with patch.object(entry, "api") as api, patch.object(entry, "monitor") as monitor, patch.object(entry.bot, "send_message") as send:
         api.config.return_value = config()
@@ -112,6 +112,18 @@ def test_status_alias_calls_monitor():
         entry.handle_questions(message("/planta@TekoBot"))
         monitor.status.assert_called_once()
         assert send.call_args.kwargs["parse_mode"] is None
+
+
+def test_farm_command_displays_saved_area_profile():
+    with patch.object(entry.api, 'config', return_value=config()), patch.object(entry.api, 'items') as items, patch.object(entry.bot, 'send_message') as send:
+        items.return_value = {'items': [{'area_id': 'area-demo', 'profile': {
+            'name': 'Horta do sítio', 'crop': 'Feijão', 'soil': 'Argiloso', 'irrigation': 'Sim',
+        }}, {'area_id': 'area-vazia', 'profile': None}]}
+        entry.handle_questions(message('/lavoura'))
+        items.assert_called_once_with('/api/v1/areas')
+        response = send.call_args.args[1]
+        assert 'Horta do sítio (area-demo)' in response and 'Feijão' in response
+        assert 'Argiloso' in response and 'Irrigação: Sim' in response and 'area-vazia' not in response
 
 
 def test_local_panel_uses_ordinary_link_and_live_mode():

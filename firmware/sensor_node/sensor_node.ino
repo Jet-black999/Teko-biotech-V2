@@ -19,6 +19,20 @@
 #error "Copie firmware_config.example.h para firmware_config.h e preencha a configuracao local."
 #endif
 
+#ifndef NODE_SAMPLE_INTERVAL_MS
+#define NODE_SAMPLE_INTERVAL_MS 5000
+#endif
+
+#if !NODE_USE_MOCK
+#include <DHT.h>
+static_assert(NODE_SAMPLE_INTERVAL_MS > 2000, "O DHT11 exige mais de 2000 ms entre ciclos.");
+static_assert(SOIL_WET_LEVEL == -1 || SOIL_WET_LEVEL == HIGH || SOIL_WET_LEVEL == LOW,
+              "SOIL_WET_LEVEL deve ser -1, HIGH ou LOW.");
+DHT dht(DHT_PIN, DHT_TYPE);
+#else
+static_assert(NODE_SAMPLE_INTERVAL_MS > 0, "O intervalo de leitura deve ser positivo.");
+#endif
+
 // Protocolo binario compacto. Todos os inteiros sao serializados explicitamente
 // em little-endian; o formato nao depende do padding de uma struct C++.
 static const uint8_t kMagic = 0xA7;
@@ -116,6 +130,24 @@ struct Sample {
   char category[kMaxCategoryBytes];
 };
 
+struct Channel {
+  const char *sensorId;
+  const char *channelId;
+  const char *profileId;
+  uint32_t profileVersion;
+};
+
+#if NODE_USE_MOCK
+static const Channel kChannels[] = {{NODE_SENSOR_ID, NODE_CHANNEL_ID, NODE_PROFILE_ID, NODE_PROFILE_VERSION}};
+#else
+static const Channel kChannels[] = {
+  {"air-sensor-01", "air-temperature-01", "air-temperature", 1},
+  {"air-sensor-01", "air-humidity-01", "air-humidity", 1},
+  {"soil-sensor-01", "soil-moisture-digital-01", "soil-moisture-digital", 1},
+};
+#endif
+static const size_t kChannelCount = sizeof(kChannels) / sizeof(kChannels[0]);
+
 struct Ack {
   uint8_t bootId[16];
   uint32_t sequence;
@@ -128,6 +160,7 @@ struct Pending {
   size_t length = 0;
   uint8_t bootId[16];
   uint32_t sequence = 0;
+  const char *channelId = nullptr;
   uint8_t attempts = 0;
   bool waitingForAck = false;
   uint32_t lastSendMs = 0;
@@ -135,6 +168,10 @@ struct Pending {
 
 QueueHandle_t ackQueue = nullptr;
 Pending pending;
+Sample cycleSamples[kChannelCount];
+size_t nextSample = kChannelCount;
+uint32_t lastSampleAt = 0;
+uint32_t cycleSampledAt = 0;
 uint8_t bootId[16];
 uint32_t nextSequence = 0;
 uint32_t droppedAckFrames = 0;
@@ -179,23 +216,62 @@ static void makeBootId() {
   }
 }
 
-static Sample acquireSensor() {
-  Sample sample;
-#if NODE_USE_MOCK
-  // MOCK EXPLICITO: inteiro bruto ficticio, sem unidade e sem relacao com um sensor.
-  sample.kind = kKindInteger;
-  sample.quality = kQualityValid;
-  sample.integerValue = NODE_MOCK_RAW_VALUE;
-#else
-  // Nenhum modelo/pino foi definido. Ao ligar um sensor, substitua este bloco
-  // por sua leitura direta, preservando o tipo e o valor devolvidos pelo sensor.
-  sample.kind = kKindNone;
-  sample.quality = kQualitySensorError;
-#endif
+#if !NODE_USE_MOCK
+static Sample numericSample(float value) {
+  Sample sample{};
+  if (isfinite(value)) {
+    sample.kind = kKindFloat;
+    sample.quality = kQualityValid;
+    sample.floatValue = value;
+  }
   return sample;
 }
 
-static bool encodeReading(const Sample &sample, uint32_t sequence, Writer &writer) {
+static void printNumericSample(const char *label, const char *unit, const Sample &sample) {
+  if (sample.quality == kQualityValid) {
+    Serial.printf("%s: %.1f %s\n", label, sample.floatValue, unit);
+  } else {
+    Serial.printf("%s: erro de aquisicao\n", label);
+  }
+}
+#endif
+
+static void acquireCycle(uint32_t now) {
+  cycleSampledAt = now;
+#if NODE_USE_MOCK
+  // Inteiro ficticio, sem unidade e sem relacao com um sensor fisico.
+  cycleSamples[0].kind = kKindInteger;
+  cycleSamples[0].quality = kQualityValid;
+  cycleSamples[0].integerValue = NODE_MOCK_RAW_VALUE;
+  Serial.printf("Simulacao: %lld\n", (long long)cycleSamples[0].integerValue);
+#else
+  // A biblioteca reutiliza o mesmo quadro DHT11 para os dois valores.
+  cycleSamples[0] = numericSample(dht.readTemperature());
+  const float humidity = dht.readHumidity();
+  cycleSamples[1] = humidity >= 0.0f && humidity <= 100.0f ? numericSample(humidity) : Sample{};
+  printNumericSample("DHT11 temperatura", "C", cycleSamples[0]);
+  printNumericSample("DHT11 umidade relativa", "% UR", cycleSamples[1]);
+
+  const int soilLevel = digitalRead(SOIL_MOISTURE_PIN);
+  const char *rawLevel = soilLevel == HIGH ? "HIGH" : "LOW";
+  Sample soil{};
+  if (SOIL_WET_LEVEL == -1) {
+    Serial.printf("Solo DO GPIO%d: %s (polaridade pendente)\n", SOIL_MOISTURE_PIN, rawLevel);
+  } else {
+    soil.kind = kKindBoolean;
+    soil.quality = kQualityValid;
+    soil.booleanValue = soilLevel == SOIL_WET_LEVEL;
+    Serial.printf("Solo DO GPIO%d: %s (%s)\n", SOIL_MOISTURE_PIN, rawLevel,
+                  soil.booleanValue ? "umido" : "seco");
+  }
+  cycleSamples[2] = soil;
+#endif
+  lastSampleAt = millis();
+  if (radioReady) nextSample = 0;
+}
+
+static bool encodeReading(const Channel &channel, const Sample &sample, uint32_t sequence,
+                          uint32_t sampledAt, Writer &writer) {
   if (sample.quality == kQualityValid && sample.kind == kKindNone) return false;
   if (sample.kind == kKindCategory && sample.categoryLength > kMaxCategoryBytes) return false;
   writer.putByte(kMagic);
@@ -204,11 +280,11 @@ static bool encodeReading(const Sample &sample, uint32_t sequence, Writer &write
   if (!writer.putId(NODE_ID)) return false;
   if (!writer.putBytes(bootId, sizeof(bootId))) return false;
   if (!writer.putU32(sequence)) return false;
-  if (!writer.putId(NODE_SENSOR_ID) || !writer.putId(NODE_CHANNEL_ID) || !writer.putId(NODE_PROFILE_ID)) return false;
-  if (!writer.putU16((uint16_t)NODE_PROFILE_VERSION)) return false;
+  if (!writer.putId(channel.sensorId) || !writer.putId(channel.channelId) || !writer.putId(channel.profileId)) return false;
+  if (!writer.putU16((uint16_t)channel.profileVersion)) return false;
   if (!writer.putByte(NODE_USE_MOCK ? kSourceSimulation : kSourcePhysical)) return false;
   if (!writer.putByte(sample.quality) || !writer.putByte(sample.kind)) return false;
-  if (!writer.putU32(millis())) return false;
+  if (!writer.putU32(sampledAt)) return false;
   if (sample.quality != kQualityValid) return true;
 
   if (sample.kind == kKindInteger) {
@@ -299,24 +375,27 @@ static bool startRadio() {
   return true;
 }
 
-static void createPendingReading() {
-  Sample sample = acquireSensor();
+static void createPendingReading(size_t index) {
+  const Channel &channel = kChannels[index];
   Writer writer;
-  const uint32_t sequence = ++nextSequence;
-  if (!encodeReading(sample, sequence, writer)) {
-    Serial.println(F("Amostra nao coube no pacote ou valor numerico nao e finito."));
+  const uint32_t sequence = nextSequence + 1;
+  if (!encodeReading(channel, cycleSamples[index], sequence, cycleSampledAt, writer)) {
+    Serial.printf("Falha ao codificar amostra do canal %s.\n", channel.channelId);
     return;
   }
+  nextSequence = sequence;
   pending.active = true;
   memcpy(pending.bytes, writer.bytes, writer.length);
   pending.length = writer.length;
   memcpy(pending.bootId, bootId, sizeof(bootId));
   pending.sequence = sequence;
+  pending.channelId = channel.channelId;
   pending.attempts = 0;
   pending.waitingForAck = false;
   pending.lastSendMs = 0;
-  Serial.printf("Amostra pronta. sequencia=%lu, origem=%s\n",
-                (unsigned long)sequence, NODE_USE_MOCK ? "simulation (mock)" : "physical_sensor");
+  Serial.printf("Amostra pronta. canal=%s, sequencia=%lu, origem=%s\n",
+                channel.channelId, (unsigned long)sequence,
+                NODE_USE_MOCK ? "simulation (mock)" : "physical_sensor");
 }
 
 static void sendPending() {
@@ -335,44 +414,57 @@ static void handleAcks() {
   while (ackQueue && xQueueReceive(ackQueue, &ack, 0) == pdTRUE) {
     if (!pending.active || ack.sequence != pending.sequence ||
         memcmp(ack.bootId, pending.bootId, sizeof(pending.bootId)) != 0 ||
-        strcmp(ack.channelId, NODE_CHANNEL_ID) != 0) continue;
+        strcmp(ack.channelId, pending.channelId) != 0) continue;
     pending.active = false;
     pending.waitingForAck = false;
-    Serial.printf("ACK do gateway: registro persistido (sequencia %lu).\n",
-                  (unsigned long)ack.sequence);
+    Serial.printf("ACK do gateway: registro persistido (canal=%s, sequencia=%lu).\n",
+                  ack.channelId, (unsigned long)ack.sequence);
   }
 }
 
-void setup() {
-  Serial.begin(115200);
-  delay(100);
-  Serial.println();
-  Serial.println(F("No ESP32 AgroSponge RS — aquisicao manual por Serial."));
-  Serial.println(F("Digite r e Enter para gerar/enviar uma amostra."));
-
-  if (!configuredId(NODE_ID) || !configuredId(NODE_SENSOR_ID) ||
-      !configuredId(NODE_CHANNEL_ID) || !configuredId(NODE_PROFILE_ID) ||
-      NODE_PROFILE_VERSION < 1 || NODE_PROFILE_VERSION > 65535) {
-    Serial.println(F("Preencha os identificadores e a versao do perfil em firmware_config.h."));
+static void setupRadio() {
+  if (!configuredId(NODE_ID)) {
+    Serial.println(F("Preencha NODE_ID em firmware_config.h."));
     return;
+  }
+  for (const Channel &channel : kChannels) {
+    if (!configuredId(channel.sensorId) || !configuredId(channel.channelId) ||
+        !configuredId(channel.profileId) || channel.profileVersion < 1 || channel.profileVersion > 65535) {
+      Serial.println(F("Preencha os identificadores e a versao do perfil em firmware_config.h."));
+      return;
+    }
   }
   if (!parseMac(NODE_GATEWAY_MAC, gatewayMac)) {
     Serial.println(F("Preencha NODE_GATEWAY_MAC com o MAC mostrado no Serial do gateway."));
     return;
   }
-  WiFi.mode(WIFI_STA);
-  delay(50);
-  makeBootId();
-  Serial.print(F("node_boot_id desta inicializacao: "));
-  printHex(bootId, sizeof(bootId));
-  Serial.println();
-
   ackQueue = xQueueCreate(8, sizeof(Ack));
   if (!ackQueue) {
     Serial.println(F("Sem memoria para a fila de ACK."));
     return;
   }
   startRadio();
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(100);
+  Serial.println();
+  Serial.printf("No ESP32 Teko Biotech. Intervalo: %lu ms.\n", (unsigned long)NODE_SAMPLE_INTERVAL_MS);
+#if NODE_USE_MOCK
+  Serial.println(F("Simulacao manual. Digite r e Enter para coletar ou repetir uma leitura sem ACK."));
+#else
+  Serial.println(F("Coleta automatica. Digite r e Enter para repetir uma leitura sem ACK."));
+  dht.begin();
+  pinMode(SOIL_MOISTURE_PIN, INPUT);
+#endif
+  makeBootId();
+  Serial.print(F("node_boot_id desta inicializacao: "));
+  printHex(bootId, sizeof(bootId));
+  Serial.println();
+  setupRadio();
+  if (!radioReady) Serial.println(F("Modo bancada: leituras apenas pelo Serial."));
+  lastSampleAt = millis();
 }
 
 void loop() {
@@ -382,20 +474,22 @@ void loop() {
     droppedAckFrames = 0;
   }
 
+  const uint32_t now = millis();
+  const bool intervalElapsed = (uint32_t)(now - lastSampleAt) >= NODE_SAMPLE_INTERVAL_MS;
+  bool requestSample = false;
   if (Serial.available()) {
     const char command = (char)Serial.read();
     if (command == 'r' || command == 'R') {
-      if (!radioReady) {
-        Serial.println(F("Radio ainda nao esta pronto; confira MAC e canal."));
-      } else if (!pending.active) {
-        createPendingReading();
-        sendPending();
-      } else if (!pending.waitingForAck && pending.attempts >= kMaxAttempts) {
+      if (pending.active && !pending.waitingForAck && pending.attempts >= kMaxAttempts) {
         Serial.println(F("Reenviando a mesma leitura e a mesma identidade."));
         pending.attempts = 0;
         sendPending();
+      } else if (pending.active || nextSample < kChannelCount) {
+        Serial.println(F("A coleta anterior ainda aguarda confirmacao."));
+      } else if (!intervalElapsed) {
+        Serial.println(F("Aguarde o intervalo para a proxima coleta."));
       } else {
-        Serial.println(F("Ha uma leitura aguardando ACK; nenhuma nova leitura foi criada."));
+        requestSample = true;
       }
     }
   }
@@ -407,6 +501,13 @@ void loop() {
       sendPending();
     } else {
       Serial.println(F("Limite de tentativas atingido; leitura mantida em RAM. Digite r para tentar de novo."));
+    }
+  }
+  if (!pending.active) {
+    if (nextSample == kChannelCount && intervalElapsed && (!NODE_USE_MOCK || requestSample)) acquireCycle(now);
+    if (nextSample < kChannelCount) {
+      createPendingReading(nextSample++);
+      sendPending();
     }
   }
   vTaskDelay(pdMS_TO_TICKS(5));

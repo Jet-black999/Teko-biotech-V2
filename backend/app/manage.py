@@ -6,12 +6,12 @@ from pathlib import Path
 
 from .config import load_settings
 from .database import Database
-from .seed import seed_demo
+from .seed import seed_demo, seed_mvp_hardware, seed_sensor_demo
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Administração local do backend")
-    parser.add_argument("command", choices=("init-db", "prepare-simulator", "seed-demo", "inspect-db", "issue-token", "issue-bot-token", "seed-alert-demo", "add-rule", "disable-rule", "requeue-notification"))
+    parser.add_argument("command", choices=("init-db", "prepare-simulator", "seed-demo", "seed-sensor-demo", "seed-mvp-hardware", "inspect-db", "issue-token", "issue-bot-token", "issue-area-token", "seed-alert-demo", "add-rule", "disable-rule", "requeue-notification"))
     parser.add_argument("gateway_id", nargs="?", help="ID de gateway/regra/notificação ou caminho do JSON, conforme o comando")
     args = parser.parse_args()
     command = args.command
@@ -26,6 +26,10 @@ def main() -> None:
         result = prepare(database)
     elif command == "seed-demo":
         result = {"catalog": seed_demo(database)}
+    elif command == "seed-sensor-demo":
+        result = {"catalog": seed_sensor_demo(database)}
+    elif command == "seed-mvp-hardware":
+        result = {"catalog": seed_mvp_hardware(database)}
     elif command == "issue-token":
         from .security import issue_token
         try:
@@ -36,6 +40,9 @@ def main() -> None:
     elif command == "issue-bot-token":
         from .security import issue_bot_token
         result = {"service": "telegram-bot", "token": issue_bot_token(database), "note": "Token interno da API, não do Telegram. Emitir novamente invalida o anterior."}
+    elif command == "issue-area-token":
+        from .security import issue_service_token
+        result = {"service": "area-editor", "token": issue_service_token(database, "area-editor"), "note": "Credencial de edição de áreas. Emitir novamente invalida a anterior."}
     elif command == "requeue-notification":
         from .services.notifications import requeue
         try:

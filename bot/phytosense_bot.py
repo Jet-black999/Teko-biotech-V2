@@ -19,7 +19,7 @@ TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
 bot = telebot.TeleBot(TOKEN or "0:invalido", parse_mode=None)
 api = BackendClient(os.getenv("BACKEND_API_URL", "http://127.0.0.1:8000"), os.getenv("BOT_SERVICE_TOKEN", ""))
 monitor = Monitoring(api)
-BUTTONS = {"🌱 Como estão os pontos?": "status", "📡 Meus pontos": "sensores", "🔔 Alertas": "alertas", "📊 Abrir painel": "painel", "❓ Ajuda": "ajuda"}
+BUTTONS = {"🌱 Como estão os pontos?": "status", "📡 Meus pontos": "sensores", "🔔 Alertas": "alertas", "📊 Abrir painel": "painel", "🌾 Minha lavoura": "lavoura", "❓ Ajuda": "ajuda"}
 
 
 def main_menu_keyboard():
@@ -82,6 +82,8 @@ def handle_questions(message):
             response = monitor.sensors()
         elif command == "alertas":
             response = monitor.alerts()
+        elif command == "lavoura":
+            response = monitor.farm_profiles()
         elif command == "painel":
             url = dashboard_link(config.get("dashboard_url"))
             response = "📊 Confira leituras, histórico e alertas no painel Tekó."
@@ -94,7 +96,7 @@ def handle_questions(message):
         else:
             response = ("🌱 Olá! Eu sou o Tekó. Acompanhe os pontos da sua lavoura pelos botões abaixo.\n\n"
                         "/status — últimas leituras (também /planta)\n/sensores — pontos e comunicação\n"
-                        "/alertas — ocorrências ativas\n/painel — gráficos e histórico\n/ajuda — este menu\n\n"
+                        "/alertas — ocorrências ativas\n/lavoura — cadastro e triagem\n/painel — gráficos e histórico\n/ajuda — este menu\n\n"
                         "As leituras fictícias são identificadas como simulação. Se a conexão falhar, informarei a indisponibilidade.")
         send_text(message.chat.id, response, reply_markup=main_menu_keyboard())
     except BackendError:

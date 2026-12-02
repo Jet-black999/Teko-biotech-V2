@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Sprout, LayoutDashboard, History, Bell, Cpu, ArrowDownToLine, RefreshCw, Copy, FlaskConical, ArrowUpRight, WifiOff, Pause, Play } from 'lucide-react';
-import { profiles } from './domain/profiles';
-import { assessment, formatResult, inPeriod, latest, toCsv, validReading } from './domain/model';
+import { presentationProfiles as profiles } from './domain/profiles';
+import { assessment, formatResult, inPeriod, latest, toCsv } from './domain/model';
 import { createStore, sample, scenarioReadings, type Scenario } from './data/mock';
 import { dateLabel, HistoryChart, ReadingsTable } from './components/History';
 import { PanelToolsProvider, PanelActions, usePanelTools, FarmSummary } from './components/PanelTools';
 import { initTelegram } from './integrations/telegram';
 import { LiveApp } from './components/LiveApp';
+import { SensorCards } from './components/SensorCards';
 const tabs = ([{
   id: 'overview',
   label: 'Início',
@@ -58,8 +59,10 @@ function DemoApp() {
     evaluation = assessment(profile, last, rule);
   const filtered = inPeriod(readings, now, hours);
   const unknown = readings.filter(r => r.measuredAt === null);
-  const numbers = filtered.filter(r => validReading(profile, r)).flatMap(r => r.result?.kind === 'numeric' ? [r.result.value] : []);
-  const average = numbers.length ? numbers.reduce((a, b) => a + b, 0) / numbers.length : null;
+  function selectProfile(id: string) {
+    setProfileId(id);
+    setRule(false);
+  }
   function refresh() {
     const time = Date.now();
     setNow(time);
@@ -127,17 +130,15 @@ function DemoApp() {
     <main id="main" tabIndex={-1}><div className="page-heading"><div><p className="eyebrow">TECNOLOGIA QUE APROXIMA</p><h1>{tab === 'overview' ? farm.area ? `Um olhar sobre ${farm.area}.` : 'Sua lavoura, de perto.' : tab === 'history' ? 'Cada leitura conta uma história.' : tab === 'alerts' ? 'O que merece sua atenção.' : tab === 'device' ? 'Sua unidade de monitoramento.' : 'Sua lavoura e a solução.'}</h1><p>Acompanhe as leituras, a atualização e o que merece sua atenção.</p></div><button className="button secondary" onClick={share}><Copy size={17} /> Copiar link</button></div>
     <div className="simulation"><FlaskConical size={20} /><p><strong>Dados simulados.</strong> Nenhuma ESP32, API ou sensor está conectado. Os exemplos não representam uma análise validada.</p></div>
     {!online && <div className="notice"><WifiOff size={18} /> Navegador sem conexão detectada. A demonstração continua na memória; esta versão ainda não tem cache persistente.</div>}
-    <><section className="toolbar" aria-label="Configuração da demonstração"><label className="field">Análise<select value={profileId} onChange={e => {
-              setProfileId(e.target.value);
-              setRule(false);
-            }}>{profiles.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label><label className="field">Cenário<select value={scenario} onChange={e => setScenario((e.target.value as Scenario))}><option value="ready">Leituras disponíveis</option><option value="empty">Sem leituras</option><option value="error">Erro na aquisição</option><option value="stale">Sem atualização remota</option><option value="unknown">Horário desconhecido</option></select></label><div className="toolbar-buttons"><button className="icon-button" aria-label={auto ? 'Pausar novas amostras' : 'Retomar novas amostras'} aria-pressed={auto} onClick={() => setAuto(!auto)}>{auto ? <Pause size={18} /> : <Play size={18} />}</button><button className="button secondary" disabled={scenario !== 'ready'} onClick={refresh}><RefreshCw size={16} /> Atualizar</button></div></section>
+    {tab === 'overview' && <><FarmSummary /><SensorCards selected={profileId} onSelect={selectProfile} items={profiles.map(sensor => {
+      const reading = latest(scenarioReadings(store[sensor.id], scenario, now));
+      return { id: sensor.id, profileId: sensor.id, label: sensor.label, result: formatResult(sensor, reading), detail: reading ? dateLabel(reading.measuredAt) : 'Aguardando dados' };
+    })} /></>}
+    <><section className="toolbar" aria-label="Configuração da demonstração"><label className="field">Medição<select value={profileId} onChange={e => selectProfile(e.target.value)}>{profiles.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label><label className="field">Cenário<select value={scenario} onChange={e => setScenario((e.target.value as Scenario))}><option value="ready">Leituras disponíveis</option><option value="empty">Sem leituras</option><option value="error">Erro na aquisição</option><option value="stale">Sem atualização remota</option><option value="unknown">Horário desconhecido</option></select></label><div className="toolbar-buttons"><button className="icon-button" aria-label={auto ? 'Pausar novas amostras' : 'Retomar novas amostras'} aria-pressed={auto} onClick={() => setAuto(!auto)}>{auto ? <Pause size={18} /> : <Play size={18} />}</button><button className="button secondary" disabled={scenario !== 'ready'} onClick={refresh}><RefreshCw size={16} /> Atualizar</button></div></section>
     <p className="profile-description">{profile.description} <span>Perfil v{profile.version} · {profile.kind === 'numeric' ? 'Numérico' : profile.kind === 'categorical' ? 'Categórico' : 'Booleano'}</span></p>
     {scenario === 'stale' && <p className="notice">Sem atualização remota simulada há pelo menos 30 minutos. Isso não indica que a coleta na placa parou.</p>}</>
     <>
-    {tab === 'overview' && <><FarmSummary /><section className="metrics" aria-label="Resumo"><article className="metric primary"><span>Último resultado</span><strong className="result-value">{formatResult(profile, last)}</strong><small>{last ? dateLabel(last.measuredAt) : 'Nenhum registro'} · {last ? 'Simulação' : 'Aguardando dados'}</small></article><article className="metric"><span>Avaliação da análise</span><strong className="status-value">{evaluation.label}</strong><small>{rule && profile.kind === 'numeric' ? 'Regra local demonstrativa, sem recomendação agronômica.' : 'Critérios dependem do método e da calibração.'}</small></article><article className="metric"><span>{profile.kind === 'numeric' ? 'Média do período' : 'Resultados no período'}</span><strong className="result-value">{profile.kind === 'numeric' ? average === null ? '—' : `${average.toLocaleString('pt-BR', {
-                    maximumFractionDigits: 1
-                  })} ${profile.unit}` : filtered.filter(r => validReading(profile, r)).length}</strong><small>{filtered.length} registros · últimas {hours} horas</small></article></section>
-    <section className="panel"><div className="panel-head"><div><h2>Histórico da análise</h2><p>Leituras por horário de aquisição.</p></div><div className="periods" aria-label="Período">{[1, 6, 24].map(h => <button key={h} aria-pressed={hours === h} onClick={() => setHours(h)}>{h}h</button>)}</div></div>{timeline}<div className="panel-footer"><a href="#history">Consultar tabela acessível <ArrowUpRight size={15} /></a><button onClick={exportCsv} disabled={!filtered.length && !unknown.length}><ArrowDownToLine size={16} /> Exportar CSV</button></div></section>
+    {tab === 'overview' && <><section className="panel"><div className="panel-head"><div><h2>{profile.label}</h2><p>Leituras por horário de aquisição.</p></div><div className="periods" aria-label="Período">{[1, 6, 24].map(h => <button key={h} aria-pressed={hours === h} onClick={() => setHours(h)}>{h}h</button>)}</div></div>{timeline}<div className="panel-footer"><a href="#history">Consultar tabela acessível <ArrowUpRight size={15} /></a><button onClick={exportCsv} disabled={!filtered.length && !unknown.length}><ArrowDownToLine size={16} /> Exportar CSV</button></div></section>
     <div className="bottom-grid"><section className="panel"><div className="panel-head"><h2>Interpretação e alertas</h2><Bell size={20} /></div><p className="status-copy">{evaluation.label}</p><p className="muted">Esta demonstração usa dados locais. Os alertas recebidos pelo bot aparecem no modo Dados da API.</p><a href="#alerts" className="inline-link">Ver critérios da demonstração →</a></section><section className="panel device-summary"><div className="panel-head"><h2>Unidade de análise</h2><Cpu size={20} /></div><strong>ESP32 · Unidade demonstrativa</strong><p>{scenario === 'stale' ? 'Sem atualização remota simulada' : 'Origem dos dados: simulador no navegador'}</p><a href="#device" className="inline-link">Informações do dispositivo →</a></section></div></>}
     {tab === 'history' && <section className="panel"><div className="panel-head"><div><h2>Histórico e exportação</h2><p>O filtro utiliza o horário real de cada amostra.</p></div><label className="field">Período<select value={hours} onChange={e => setHours(Number(e.target.value))}>{[1, 6, 24].map(h => <option key={h} value={h}>{h} horas</option>)}</select></label></div>{timeline}<button className="button secondary" onClick={exportCsv} disabled={!filtered.length && !unknown.length}><ArrowDownToLine size={16} /> Exportar CSV</button><ReadingsTable profile={profile} readings={[...filtered, ...unknown]} /></section>}
     {tab === 'alerts' && <section className="panel"><div className="panel-head"><h2>Critérios de avaliação</h2><Bell size={22} /></div><p className="status-copy">{evaluation.label}</p><p>Os critérios finais serão definidos após a escolha do sensor, do método e da calibração.</p>{profile.kind === 'numeric' ? <label className="checkbox"><input type="checkbox" checked={rule} onChange={e => setRule(e.target.checked)} /> Aplicar regra de teste à última leitura (abaixo de 30% da escala demonstrativa)</label> : <p className="notice">Nenhuma regra de interpretação configurada para este perfil.</p>}<p className="muted">A regra serve apenas para testar a apresentação. Não aplica persistência, histerese ou envio de mensagens pelo Telegram.</p><div className="empty">Nenhuma ocorrência persistida neste modo. Consulte os alertas do backend selecionando Dados da API nas configurações.</div></section>}

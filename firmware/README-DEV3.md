@@ -1,6 +1,6 @@
 # Firmware ESP32 — Dev 3
 
-Este diretório implementa o nó e o gateway conforme a arquitetura ESP-NOW → Wi-Fi → FastAPI. O firmware não escolhe sensor, pinos, frequência, unidade, MAC, credenciais nem IP do notebook. Esses dados precisam ser preenchidos quando a equipe os confirmar.
+O nó usa um DHT11 no GPIO18 e a saída digital do comparador de solo no GPIO23. A pinagem completa, a instalação da biblioteca e o teste em bancada estão no [guia de montagem](README.md). O gateway recebe as leituras por ESP-NOW e usa Wi-Fi para encaminhá-las à API FastAPI.
 
 O firmware está integrado ao repositório em `firmware/`. Os sketches ficam em `sensor_node/sensor_node.ino` e `gateway/gateway.ino`; o [guia da pasta](README.md) apresenta os caminhos atuais. A reorganização de 13/11/2026 preservou o código existente.
 
@@ -14,8 +14,8 @@ Antes da alteração, os dois sketches eram mocks iguais: imprimiam JSON pela Se
 
 ## Decisões do firmware
 
-- O nó só coleta após digitar r no Serial Monitor. Assim não se presume uma frequência que ainda não foi definida. A fonte inicial é um inteiro fictício 1234, sem unidade e sem conversão. Ao instalar o sensor, acquireSensor() deve devolver o valor e o tipo diretamente.
-- Cada boot cria um node_boot_id aleatório; a sequência avança a cada nova amostra. O pacote leva node_id, sensor_id, channel_id, profile_id e profile_version do contrato. Uma leitura aguarda ACK antes de o nó aceitar outra; são feitas até três tentativas automáticas. Se não houver ACK, digitar r tenta de novo a mesma leitura e mantém a mesma identidade.
+- O nó físico coleta os três canais automaticamente. O intervalo padrão é de 5000 ms. `NODE_USE_MOCK=1` permite testar o rádio com uma leitura fictícia após digitar `r`, usando um canal de demonstração cadastrado.
+- Cada inicialização cria um `node_boot_id` aleatório. As três amostras do ciclo têm o mesmo `node_uptime_ms`; cada canal sai em um pacote com sua própria sequência e identificação. O nó envia um pacote por vez e confere o boot, a sequência e o canal no ACK. Após três tentativas sem resposta, ele mantém a leitura em RAM e aguarda `r` no Serial para retransmitir os mesmos bytes. O restante do ciclo espera esse ACK.
 - O protocolo ESP-NOW tem versão e campos serializados em bytes, sem depender do padding de struct. O pacote fica limitado a 250 bytes. O callback do gateway apenas copia MAC e pacote para uma fila de RAM.
 - O gateway grava cada leitura como arquivo separado em LittleFS e só então envia o ACK. Identificadores do protocolo de rádio aceitam até 40 caracteres ASCII. São aceitos até 128 arquivos locais no total, incluindo pendências, temporários de gravação e diagnósticos .blocked; com LittleFS indisponível, gravação falha ou limite cheio, o gateway não confirma ao nó.
 - LittleFS foi escolhido porque os sketches já usam o ambiente Arduino e não há placa, pinos de SD ou configuração PlatformIO definida. Ele usa a flash da placa e dispensa fiação adicional. A placa precisa de uma tabela de partições com uma partição de dados disponível. O sketch chama LittleFS.begin(false): não formata a flash se a montagem falhar. Não usa NVS como log de leituras.
@@ -26,18 +26,18 @@ Antes da alteração, os dois sketches eram mocks iguais: imprimiam JSON pela Se
 
 ## Configurar sem versionar segredos
 
-1. Copie gateway/firmware_config.example.h para gateway/firmware_config.h.
-2. Preencha GATEWAY_ID, SSID e senha localmente. Use o token Bearer emitido para o gateway. Configure API_URL com o endereço local informado pelo Dev 1, por exemplo no formato http://IP_DO_NOTEBOOK:8000/api/v1/readings. O plano do projeto prevê a porta 8000; confirme a porta real antes de usar.
+1. Na instância do backend que receberá os dados, inicialize o banco e cadastre o hardware. Dentro de `backend/`, rode `python -m app.manage init-db`, `python -m app.manage seed-mvp-hardware` e `python -m app.manage issue-token gateway-mvp-01`. No Docker Compose, use `docker compose exec backend python -m app.manage seed-mvp-hardware` e o mesmo prefixo para `issue-token`. Emita o token uma vez e guarde o valor localmente. Emitir outro invalida o anterior.
+2. Copie `gateway/firmware_config.example.h` para `gateway/firmware_config.h`. Defina `GATEWAY_ID` como `gateway-mvp-01` e preencha `WIFI_SSID`, `WIFI_PASSWORD` e `API_TOKEN`. Use o IP do notebook na rede local e a porta em que a API está disponível, por exemplo `http://IP_DO_NOTEBOOK:8000/api/v1/readings`.
 3. Grave o gateway e abra o Serial Monitor em 115200. Copie o MAC STA do gateway para a configuração do nó. Após conectar ao roteador, copie o canal mostrado como ESP-NOW pronto no canal ....
-4. Copie sensor_node/firmware_config.example.h para sensor_node/firmware_config.h. Preencha os IDs cadastrados pela equipe, o MAC copiado e o mesmo canal de rádio. Para manter o mock, deixe NODE_USE_MOCK como 1. O valor de perfil deve existir no catálogo da API; 0 indica configuração incompleta.
-5. Grave o nó, abra sua Serial em 115200 e digite r + Enter. Observe o ACK do gateway. A configuração local é ignorada pelo .gitignore deste diretório.
+4. Copie `sensor_node/firmware_config.example.h` para `sensor_node/firmware_config.h`. Mantenha `NODE_ID` como `node-mvp-01` ao usar o cadastro do passo 1. Preencha `NODE_GATEWAY_MAC`, `NODE_RADIO_CHANNEL` e a polaridade medida em bancada. Os arquivos `firmware_config.h` são ignorados pelo Git.
+5. Grave o nó e acompanhe o Serial a 115200. Espere uma amostra de cada canal e verifique o ACK de cada pacote. Na API, consulte `GET /api/v1/devices/node-mvp-01/latest`. No painel, selecione **ESP32 · Ponto de monitoramento MVP**.
 
 O sketch não contém nenhum IP, MAC, SSID, senha, token ou canal real. Se o roteador mudar de canal, atualize NODE_RADIO_CHANNEL no nó e confirme o canal atual impresso pelo gateway.
 
 ## Gravar as placas
 
-1. Abra cada arquivo .ino pela pasta de seu sketch no Arduino IDE. Se necessário, instale o pacote de placas Arduino-ESP32. As bibliotecas usadas (Wi-Fi, ESP-NOW, HTTPClient e LittleFS) vêm com esse pacote; não há dependência de biblioteca externa.
-2. Selecione o modelo exato da placa e a porta serial que correspondem ao hardware recebido. Não escolha modelo por suposição.
+1. Abra cada `.ino` pela pasta do sketch no Arduino IDE ou use o Arduino CLI. O core Arduino-ESP32 fornece Wi-Fi, ESP-NOW, HTTPClient e LittleFS. O nó também usa a biblioteca `DHT sensor library` da Adafruit.
+2. Para o nó ESP32 DevKit de 30 pinos com ESP32-WROOM, selecione `ESP32 Dev Module` (`esp32:esp32:esp32`). Identifique a porta de cada placa com `arduino-cli board list` e selecione o modelo correspondente para o gateway.
 3. No gateway, selecione uma tabela de partições que tenha partição de dados para o LittleFS. Se não souber qual serve à placa, confirme antes com a equipe de hardware.
 4. Grave primeiro o gateway e depois o nó. Abra os monitores seriais a 115200 para obter MAC/canal e acompanhar ACKs e sincronização.
 
@@ -50,25 +50,31 @@ Esses são passos de configuração; a compilação e o teste físico ainda prec
 - No Windows, rode ipconfig no notebook e use o IPv4 do adaptador conectado ao mesmo Wi-Fi do gateway. No Linux, consulte ip addr; no macOS, ifconfig. Use o endereço LAN do notebook na API_URL, não localhost nem o endereço público.
 - A FastAPI precisa aceitar conexões na LAN e o firewall do notebook precisa permitir a porta escolhida. O caminho HTTP permanece /api/v1/readings.
 
-## Exemplo de JSON do contrato
+## Canais e contrato v1
 
-O formato abaixo segue o exemplo de PLANO-DO-PROJETO.md. Os valores de identidade e a medição são demonstração; não descrevem o hardware real.
+| Canal | Sensor | Perfil v1 | Resultado |
+| --- | --- | --- | --- |
+| `air-temperature-01` | `air-sensor-01` | `air-temperature` | Número em °C |
+| `air-humidity-01` | `air-sensor-01` | `air-humidity` | Número em % de umidade relativa |
+| `soil-moisture-digital-01` | `soil-sensor-01` | `soil-moisture-digital` | Booleano. `true` indica úmido e `false` indica seco. |
+
+O perfil `soil-moisture` continua representando porcentagem no cadastro de demonstração. O cadastro `seed-mvp-hardware` só inclui os três canais da tabela. O gateway já suporta `numeric`, `boolean` e `sensor_error`, então o MVP usa os formatos de rádio e HTTP v1. O valor elétrico bruto de DO é exibido no Serial. O exemplo mostra uma leitura de solo úmido.
 
     {
       "schema_version": 1,
-      "gateway_id": "gateway-demo-01",
+      "gateway_id": "gateway-mvp-01",
       "readings": [
         {
-          "node_id": "node-demo-01",
-          "node_boot_id": "boot-unico-001",
+          "node_id": "node-mvp-01",
+          "node_boot_id": "ad90f27dcb4b3b4e57e2d1e4e4e1f1b2",
           "sequence": 42,
-          "sensor_id": "sensor-demo-01",
-          "channel_id": "signal-01",
-          "profile_id": "signal-demo",
+          "sensor_id": "soil-sensor-01",
+          "channel_id": "soil-moisture-digital-01",
+          "profile_id": "soil-moisture-digital",
           "profile_version": 1,
-          "result": { "kind": "numeric", "value": 42.5 },
+          "result": { "kind": "boolean", "value": true },
           "quality": "valid",
-          "source": "simulation",
+          "source": "physical_sensor",
           "measured_at": null,
           "time_quality": "unknown",
           "node_uptime_ms": 420000
@@ -76,10 +82,10 @@ O formato abaixo segue o exemplo de PLANO-DO-PROJETO.md. Os valores de identidad
       ]
     }
 
-O valor fictício 1234 emitido pelo mock deste sketch segue o mesmo formato, com result.value numérico e source igual a simulation.
+O gateway envia `measured_at: null` e `time_quality: "unknown"`. A medição aparece no painel e na tabela de histórico. O gráfico por horário de aquisição exige um relógio sincronizado.
 
 ## Ambiente e pendências
 
-O repositório não define modelo de placa, versão instalada do core Arduino-ESP32, partição flash nem sensores físicos. Os callbacks ESP-NOW incluem adaptação para cores Arduino-ESP32 2.x e 3.x, mas ainda exigem compilação com o ambiente e as placas reais. Se LittleFS não montar, escolha uma partição flash compatível antes de operar; não habilite formatação automática em um gateway que possa ter pendências.
+Os callbacks ESP-NOW incluem adaptação para cores Arduino-ESP32 2.x e 3.x. Se LittleFS não montar, confira a tabela de partições do gateway antes de operar. A montagem com `LittleFS.begin(false)` evita formatar uma partição que possa conter pendências.
 
-Este firmware ainda depende dos IDs cadastrados no backend, MAC e canal reais, Wi-Fi e token locais, IP/porta reais do notebook e teste físico do enlace e da recuperação de energia. Sem esses dados, o POST fica intencionalmente inativo. Não foi afirmada compilação nem teste em placa.
+O teste completo exige o gateway ligado com LittleFS montado, o mesmo canal de rádio nas duas placas e a API acessível com o token cadastrado. Confira a recuperação interrompendo temporariamente a API. O nó deve continuar recebendo ACK enquanto houver espaço na fila do gateway. Ao restabelecer a API, confira os envios `accepted` ou `duplicate` e a redução da fila.

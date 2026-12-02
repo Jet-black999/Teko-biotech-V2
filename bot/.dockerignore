@@ -1,0 +1,7 @@
+*
+!requirements.txt
+!phytosense_bot.py
+!backend_client.py
+!monitoring.py
+!configurar_teko.py
+!setup_telegram_bot.py

@@ -48,6 +48,10 @@ export type Alert = {
   resolved_at: string | null;
 };
 
+export type FarmFields = { name: string; crop: string; soil: string; irrigation: string };
+export type FarmUpdate = FarmFields & { revision: number };
+export type FarmArea = { area_id: string; profile: (FarmUpdate & { updated_at: string }) | null };
+
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const string = (value: unknown): value is string => typeof value === 'string';
 const date = (value: unknown): number | null => {
@@ -121,6 +125,42 @@ async function getJson(base: string, path: string, signal?: AbortSignal): Promis
 function items(value: unknown): unknown[] {
   if (!object(value) || !Array.isArray(value.items)) throw new Error('Formato de resposta da API incompatível.');
   return value.items;
+}
+
+function isFarmArea(value: unknown): value is FarmArea {
+  if (!object(value) || !string(value.area_id)) return false;
+  if (value.profile === null) return true;
+  const profile = value.profile;
+  return object(profile) && string(profile.name) && string(profile.crop) && string(profile.soil)
+    && string(profile.irrigation) && string(profile.updated_at)
+    && typeof profile.revision === 'number' && Number.isSafeInteger(profile.revision) && profile.revision >= 1;
+}
+
+export async function loadFarmAreas(base: string, signal?: AbortSignal): Promise<FarmArea[]> {
+  const areas = items(await getJson(base, '/api/v1/areas', signal));
+  if (!areas.every(isFarmArea)) throw new Error('A API retornou cadastros de área em formato inválido.');
+  return areas;
+}
+
+export async function saveFarmArea(base: string, areaId: string, update: FarmUpdate, token: string): Promise<FarmArea> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBase(base)}/api/v1/areas/${encodeURIComponent(areaId)}/profile`, {
+      method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(12000),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(update),
+    });
+  } catch {
+    throw new Error('Não foi possível confirmar o salvamento. Confira a conexão e tente novamente.');
+  }
+  if (response.status === 401) throw new Error('A credencial de edição de áreas está inválida.');
+  if (response.status === 404) throw new Error('Esta área não está no catálogo de pontos. Recarregue as áreas.');
+  if (response.status === 409) throw new Error('O perfil mudou em outro dispositivo. Recarregue as áreas antes de salvar novamente.');
+  if (response.status === 422) throw new Error('Confira nome, cultura, solo e irrigação antes de salvar.');
+  if (!response.ok) throw new Error(`A API não confirmou o salvamento (HTTP ${response.status}).`);
+  const area: unknown = await response.json();
+  if (!isFarmArea(area) || area.area_id !== areaId || !area.profile) throw new Error('A API retornou um cadastro em formato inválido.');
+  return area;
 }
 
 export async function loadCatalog(base: string, signal?: AbortSignal): Promise<{ devices: Device[]; profiles: Profile[] }> {

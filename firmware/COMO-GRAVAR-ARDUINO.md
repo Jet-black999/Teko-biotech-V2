@@ -1,5 +1,7 @@
 # Guia Passo a Passo: Gravando o Firmware ESP32 na Arduino IDE
 
+> Este guia descreve o protótipo analógico anterior. Para a montagem atual com DHT11 e saída digital do sensor de solo, siga o [guia do MVP](README.md).
+
 > **Tekó Biotech — Hackathon das Engenharias UERGS 2026**  
 > Desafio 02: Água para o Futuro e Drenagem Urbana (Agricultura Familiar no RS)
 

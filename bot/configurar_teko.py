@@ -14,7 +14,7 @@ SHORT_DESC = "Consulte os pontos da lavoura, leituras e alertas e abra o painel 
 LONG_DESC = "Acompanhe leituras, atualização dos pontos e ocorrências. Abra o painel para gráficos e histórico. Dados demonstrativos são identificados como simulação."
 COMANDOS_TEKO = [BotCommand(cmd, desc) for cmd, desc in [
     ("start", "Começar"), ("status", "Últimas leituras da lavoura"), ("planta", "Consultar leituras"),
-    ("sensores", "Pontos e comunicação"), ("alertas", "Ocorrências ativas"),
+    ("sensores", "Pontos e comunicação"), ("alertas", "Ocorrências ativas"), ("lavoura", "Cadastro e triagem por área"),
     ("painel", "Abrir gráficos e histórico"), ("ajuda", "Como usar o Tekó"),
 ]]
 
